@@ -9,11 +9,13 @@ from django.contrib.auth import authenticate, login, logout, get_user_model
 from .forms import LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma, ProjetoForm,BuscaUsuarioForm, RevistaForm
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.views.decorators.http import require_POST
 from django.http import FileResponse, HttpResponseForbidden
 from .models import Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista, ProjetoRevista,Usuario
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Max, Prefetch, Q
+from django.db.models import Count, Exists, F, Max, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models.functions import Concat
 from django.urls import reverse
 from django.utils import timezone
 from urllib.parse import urlencode
@@ -361,22 +363,44 @@ def painel_turma_view(request, turma_id):
         responsavel=request.user
     )
 
-    # Projetos com pelo menos uma submissão; data_envio = data da última submissão
-    projetos = list(
-        Projeto.objects
-        .filter(turma=turma)
-        .select_related('aluno')
-        .annotate(data_envio=Max('submissoes__data_submissao'))
-        .filter(data_envio__isnull=False)
-        .order_by('-data_envio', '-id')
+    submissoes_projeto = Submissao.objects.filter(projeto_id=OuterRef('pk'))
+    projetos_submetidos = Projeto.objects.filter(turma=turma).filter(Exists(submissoes_projeto))
+    totais = projetos_submetidos.aggregate(
+        stat_submetidos=Count('pk'),
+        stat_em_analise=Count('pk', filter=Q(status_projeto=1)),
+        stat_aprovados=Count('pk', filter=Q(status_projeto=2)),
     )
+
+    situacoes = {'em_analise': 1, 'aprovado': 2, 'rejeitado': 3, 'todos': None}
+    situacao = request.GET.get('situacao', 'em_analise')
+    if situacao not in situacoes:
+        situacao = 'em_analise'
+    q = request.GET.get('q', '').strip()
+
+    fila = projetos_submetidos
+    if situacoes[situacao] is not None:
+        fila = fila.filter(status_projeto=situacoes[situacao])
+    if q:
+        fila = fila.alias(
+            nome_aluno=Concat('aluno__first_name', Value(' '), 'aluno__last_name'),
+        ).filter(
+            Q(nome_aluno__icontains=q) | Q(aluno__username__icontains=q) | Q(titulo_projeto__icontains=q)
+        )
+
+    # A data mais recente da submissão é também a entrada na fila em caso de reenvio.
+    ordem = ('data_envio', 'pk') if situacao == 'em_analise' else ('-data_envio', '-pk')
+    fila = fila.select_related('aluno').annotate(
+        data_envio=Subquery(submissoes_projeto.values('data_submissao')[:1]),
+    ).order_by(*ordem)
+    pagina_projetos = Paginator(fila, 20).get_page(request.GET.get('pagina'))
 
     return render(request, 'professor/painel_turma.html', {
         'turma': turma,
-        'projetos': projetos,
-        'stat_submetidos': len(projetos),
-        'stat_em_analise': sum(1 for p in projetos if p.status_projeto == 1),
-        'stat_aprovados': sum(1 for p in projetos if p.status_projeto == 2),
+        'projetos': pagina_projetos.object_list,
+        'pagina_projetos': pagina_projetos,
+        'situacao': situacao,
+        'q': q,
+        **totais,
     })
 
 @login_required
