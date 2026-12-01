@@ -823,3 +823,42 @@ class GerenciaTipoUsuarioTest(TestCase):
     def test_so_coordenador_acessa(self):
         self.client.force_login(self.professor)
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+
+class AvaliacaoPlataformaTest(TestCase):
+    def test_pagina_exige_login(self):
+        resposta = self.client.get(reverse('avaliacao'))
+        self.assertRedirects(resposta, f"{reverse('login')}?next={reverse('avaliacao')}")
+
+    def test_exibe_perguntas_escalas_e_campos_opcionais(self):
+        aluno = Usuario.objects.create_user('aluno-avaliacao', password='x', tipo_usuario=1)
+        self.client.force_login(aluno)
+
+        resposta = self.client.get(reverse('avaliacao'))
+
+        self.assertEqual(resposta.status_code, 200)
+        html = resposta.content.decode()
+        self.assertEqual(html.count('type="radio"'), 20)
+        for campo in ('navegacao', 'clareza', 'tarefa', 'estabilidade'):
+            self.assertEqual(html.count(f'name="{campo}"'), 5)
+        self.assertContains(resposta, 'Foi fácil encontrar a tela ou opção que você precisava?')
+        self.assertContains(resposta, 'Ficou claro o que você precisava fazer em cada etapa?')
+        self.assertContains(resposta, 'Foi fácil realizar o que você veio fazer na plataforma?')
+        self.assertContains(resposta, 'Com que frequência a plataforma funcionou sem erros durante esse uso?')
+        self.assertContains(resposta, 'Por exemplo: salvar ou enviar um resumo.')
+        self.assertContains(resposta, 'name="problema"')
+        self.assertContains(resposta, 'name="melhoria"')
+        self.assertContains(resposta, 'disabled>Enviar avaliação')
+
+    def test_exemplo_da_tarefa_corresponde_ao_perfil(self):
+        exemplos = (
+            (2, 'Por exemplo: avaliar uma submissão.'),
+            (3, 'Por exemplo: montar o Caderno de Resumos.'),
+        )
+        for tipo_usuario, exemplo in exemplos:
+            with self.subTest(tipo_usuario=tipo_usuario):
+                usuario = Usuario.objects.create_user(
+                    f'perfil-{tipo_usuario}', password='x', tipo_usuario=tipo_usuario,
+                )
+                self.client.force_login(usuario)
+                self.assertContains(self.client.get(reverse('avaliacao')), exemplo)

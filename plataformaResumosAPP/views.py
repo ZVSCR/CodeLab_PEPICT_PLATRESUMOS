@@ -806,3 +806,10 @@ def privacidade_view(request):
     return render(request, 'privacidade.html', {
         'url_painel': PAINEL_POR_TIPO.get(request.user.tipo_usuario, 'dashboard_aluno'),
     })
+
+
+@login_required(login_url='login')
+def avaliacao_view(request):
+    return render(request, 'avaliacao.html', {
+        'url_painel': PAINEL_POR_TIPO.get(request.user.tipo_usuario, 'dashboard_aluno'),
+    })

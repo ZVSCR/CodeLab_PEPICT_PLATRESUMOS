@@ -552,6 +552,123 @@ body {
   }
 }
 
+/* AVALIAÇÃO DA PLATAFORMA ----------------------------------------------*/
+.avaliacao {
+  max-width: 860px;
+  margin: 0 auto;
+}
+.avaliacao__cabecalho {
+  margin-bottom: 1.5rem;
+}
+.avaliacao__form {
+  display: grid;
+  gap: 1rem;
+}
+.avaliacao__pergunta,
+.avaliacao__abertas {
+  min-width: 0;
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+  background-color: #ffffff;
+  border: 1px solid #e3e6ea;
+  border-radius: 14px;
+}
+.avaliacao__pergunta legend {
+  float: none;
+  width: 100%;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.avaliacao__numero {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background-color: #e9f5ee;
+  color: #146c43;
+  font-size: 0.8rem;
+  vertical-align: middle;
+}
+.avaliacao__exemplo {
+  margin: 0.55rem 0 0;
+  color: #6c757d;
+  font-size: 0.9rem;
+}
+.avaliacao__escala {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+.avaliacao__opcao {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid #ced4da;
+  border-radius: 8px;
+  color: #343a40;
+  cursor: pointer;
+  font-weight: 600;
+}
+.avaliacao__opcao input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: #146c43;
+  cursor: pointer;
+}
+.avaliacao__opcao:has(input:checked) {
+  border-color: #146c43;
+  background-color: #e9f5ee;
+  color: #0b3d2e;
+}
+.avaliacao__opcao:focus-within {
+  outline: 3px solid rgba(10, 88, 202, 0.4);
+  outline-offset: 2px;
+}
+.avaliacao__extremos {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.45rem;
+  color: #6c757d;
+  font-size: 0.8rem;
+}
+.avaliacao__abertas h2 {
+  margin-bottom: 1rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.avaliacao__abertas .form-label {
+  font-weight: 500;
+}
+.avaliacao__acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.avaliacao__aviso {
+  color: #6c757d;
+  font-size: 0.9rem;
+}
+@media (max-width: 575.98px) {
+  .avaliacao__pergunta,
+  .avaliacao__abertas {
+    padding: 1rem;
+  }
+  .avaliacao__extremos {
+    font-size: 0.75rem;
+  }
+}
+
 
 /* ======================================================================
    INSCRIÇÃO EM TURMA — cabeçalho, card do formulário e card de ajuda
