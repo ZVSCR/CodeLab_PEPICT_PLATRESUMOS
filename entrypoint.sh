@@ -1,4 +1,5 @@
 #!/bin/sh
+# Keep LF line endings: this script is bind-mounted into Linux containers.
 set -e
 
 # Aplica as migrações no banco (Neon) antes de subir o servidor.

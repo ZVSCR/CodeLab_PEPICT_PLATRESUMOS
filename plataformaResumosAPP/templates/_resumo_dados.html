@@ -45,25 +45,5 @@
         {% endfor %}
     </div>
 
-    <div class="analise__conteudo">
-        <h4 class="analise__secao">Objetivos</h4>
-        <div class="analise__texto">{{ projeto.objetivos_trabalho|default:"—"|linebreaksbr }}</div>
-
-        <h4 class="analise__secao">Metodologia</h4>
-        <div class="analise__texto">{{ projeto.metodologia_projeto|default:"—"|linebreaksbr }}</div>
-
-        <h4 class="analise__secao">Resultados</h4>
-        <div class="analise__texto">{{ projeto.resultados_projeto|default:"—"|linebreaksbr }}</div>
-
-        <h4 class="analise__secao">Justificativa ODS</h4>
-        <div class="analise__texto">{{ projeto.justificativa_ods|default:"—"|linebreaksbr }}</div>
-
-        <h4 class="analise__secao">Reflexão</h4>
-        <div class="analise__texto">{{ projeto.reflexao_projeto|default:"—"|linebreaksbr }}</div>
-
-        {% if projeto.referencia_projeto %}
-            <h4 class="analise__secao">Referências</h4>
-            <div class="analise__texto">{{ projeto.referencia_projeto|linebreaks }}</div>
-        {% endif %}
-    </div>
+    {% include '_resumo_conteudo.html' with resumo=projeto only %}
 </article>

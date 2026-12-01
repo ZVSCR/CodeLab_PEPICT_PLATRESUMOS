@@ -1,0 +1,21 @@
+<div class="analise__conteudo">
+    <h4 class="analise__secao">Objetivos</h4>
+    <div class="analise__texto">{{ resumo.objetivos_trabalho|default:"—"|linebreaksbr }}</div>
+
+    <h4 class="analise__secao">Metodologia</h4>
+    <div class="analise__texto">{{ resumo.metodologia_projeto|default:"—"|linebreaksbr }}</div>
+
+    <h4 class="analise__secao">Resultados</h4>
+    <div class="analise__texto">{{ resumo.resultados_projeto|default:"—"|linebreaksbr }}</div>
+
+    <h4 class="analise__secao">Justificativa ODS</h4>
+    <div class="analise__texto">{{ resumo.justificativa_ods|default:"—"|linebreaksbr }}</div>
+
+    <h4 class="analise__secao">Reflexão</h4>
+    <div class="analise__texto">{{ resumo.reflexao_projeto|default:"—"|linebreaksbr }}</div>
+
+    {% if resumo.referencia_projeto %}
+        <h4 class="analise__secao">Referências</h4>
+        <div class="analise__texto">{{ resumo.referencia_projeto|linebreaks }}</div>
+    {% endif %}
+</div>

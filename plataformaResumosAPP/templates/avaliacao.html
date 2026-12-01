@@ -1,0 +1,119 @@
+{% extends 'base_app.html' %}
+
+{% block title %}Avaliar a plataforma | Síntese{% endblock %}
+{% block nome_pagina %}Avaliar a plataforma{% endblock %}
+
+{% block content %}
+    {% url url_painel as url_voltar %}
+    {% include '_voltar.html' with href=url_voltar texto='Voltar ao painel' %}
+
+    <section class="avaliacao" aria-labelledby="avaliacao-titulo">
+        <header class="avaliacao__cabecalho">
+            <p class="painel-coord__sobretitulo">Sua experiência importa</p>
+            <h1 id="avaliacao-titulo" class="painel-coord__titulo">Avalie a plataforma</h1>
+            <p class="painel-coord__sub">
+                Pense na última vez que você usou a plataforma. Responda com base no que realmente aconteceu.
+            </p>
+        </header>
+
+        <form class="avaliacao__form" method="post">
+            {% csrf_token %}
+
+            <fieldset class="avaliacao__pergunta">
+                <legend>
+                    <span class="avaliacao__numero">01</span>
+                    Foi fácil encontrar a tela ou opção que você precisava?
+                </legend>
+                <div class="avaliacao__escala" role="group" aria-label="1 significa muito difícil; 5 significa muito fácil">
+                    {% for valor in "12345" %}
+                        <label class="avaliacao__opcao">
+                            <input type="radio" name="navegacao" value="{{ valor }}" required>
+                            <span>{{ valor }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+                <div class="avaliacao__extremos"><span>1 · Muito difícil</span><span>5 · Muito fácil</span></div>
+            </fieldset>
+
+            <fieldset class="avaliacao__pergunta">
+                <legend>
+                    <span class="avaliacao__numero">02</span>
+                    Ficou claro o que você precisava fazer em cada etapa?
+                </legend>
+                <div class="avaliacao__escala" role="group" aria-label="1 significa nada claro; 5 significa totalmente claro">
+                    {% for valor in "12345" %}
+                        <label class="avaliacao__opcao">
+                            <input type="radio" name="clareza" value="{{ valor }}" required>
+                            <span>{{ valor }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+                <div class="avaliacao__extremos"><span>1 · Nada claro</span><span>5 · Totalmente claro</span></div>
+            </fieldset>
+
+            <fieldset class="avaliacao__pergunta">
+                <legend>
+                    <span class="avaliacao__numero">03</span>
+                    Foi fácil realizar o que você veio fazer na plataforma?
+                </legend>
+                <p class="avaliacao__exemplo">
+                    {% if user.tipo_usuario == 1 %}
+                        Por exemplo: salvar ou enviar um resumo.
+                    {% elif user.tipo_usuario == 2 %}
+                        Por exemplo: avaliar uma submissão.
+                    {% else %}
+                        Por exemplo: montar o Caderno de Resumos.
+                    {% endif %}
+                </p>
+                <div class="avaliacao__escala" role="group" aria-label="1 significa muito difícil; 5 significa muito fácil">
+                    {% for valor in "12345" %}
+                        <label class="avaliacao__opcao">
+                            <input type="radio" name="tarefa" value="{{ valor }}" required>
+                            <span>{{ valor }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+                <div class="avaliacao__extremos"><span>1 · Muito difícil</span><span>5 · Muito fácil</span></div>
+            </fieldset>
+
+            <fieldset class="avaliacao__pergunta">
+                <legend>
+                    <span class="avaliacao__numero">04</span>
+                    Com que frequência a plataforma funcionou sem erros durante esse uso?
+                </legend>
+                <div class="avaliacao__escala" role="group" aria-label="1 significa nunca; 5 significa sempre">
+                    {% for valor in "12345" %}
+                        <label class="avaliacao__opcao">
+                            <input type="radio" name="estabilidade" value="{{ valor }}" required>
+                            <span>{{ valor }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+                <div class="avaliacao__extremos"><span>1 · Nunca</span><span>5 · Sempre</span></div>
+            </fieldset>
+
+            <section class="avaliacao__abertas" aria-labelledby="avaliacao-abertas-titulo">
+                <h2 id="avaliacao-abertas-titulo">Se quiser, conte mais</h2>
+                <div class="mb-3">
+                    <label class="form-label" for="problema">
+                        Se encontrou um problema, em qual tela ele aconteceu e o que você estava tentando fazer?
+                    </label>
+                    <textarea class="form-control" id="problema" name="problema" rows="3"></textarea>
+                </div>
+                <div>
+                    <label class="form-label" for="melhoria">
+                        Que mudança específica facilitaria seu uso da plataforma?
+                    </label>
+                    <textarea class="form-control" id="melhoria" name="melhoria" rows="3"></textarea>
+                </div>
+            </section>
+
+            <div class="avaliacao__acoes">
+                <button class="btn btn-dark" type="submit" disabled>Enviar avaliação</button>
+                <p class="avaliacao__aviso mb-0" role="status">
+                    O envio das respostas ainda não está disponível.
+                </p>
+            </div>
+        </form>
+    </section>
+{% endblock %}

@@ -1,0 +1,67 @@
+<section class="rs-card mt-4" id="historico-submissoes" aria-labelledby="titulo-historico-submissoes">
+    <h3 id="titulo-historico-submissoes" class="rs-card__titulo">Histórico de submissões</h3>
+
+    {% if submissoes %}
+        <ol class="list-unstyled d-grid gap-3 mt-3 mb-0">
+            {% for envio in submissoes %}
+                <li>
+                    <details class="border rounded-3 p-3"{% if forloop.first %} open{% endif %}>
+                        <summary class="rs-historico__resumo">
+                            <span class="d-inline-flex flex-wrap align-items-center gap-2">
+                                <span class="fw-semibold">Enviado em <time datetime="{{ envio.data_submissao|date:'c' }}">{{ envio.data_submissao|date:"d/m/Y \à\s H:i" }}</time></span>
+                                <span class="status-badge {% if envio.resultado_submissao == 1 %}status-badge--aprovado{% elif envio.resultado_submissao == 2 %}status-badge--rejeitado{% else %}status-badge--analise{% endif %}">
+                                    <span class="status-badge__dot" aria-hidden="true"></span>{{ envio.get_resultado_submissao_display }}
+                                </span>
+                            </span>
+                        </summary>
+
+                        <div class="mt-3">
+                            {% if envio.resultado_submissao %}
+                                {% if envio.data_avaliacao %}
+                                    <p class="rs-card__sub mb-2">Avaliado em <time datetime="{{ envio.data_avaliacao|date:'c' }}">{{ envio.data_avaliacao|date:"d/m/Y \à\s H:i" }}</time></p>
+                                {% endif %}
+                                <p class="rs-campo__rotulo mb-1">Parecer do docente</p>
+                                <div class="rs-avaliacao__caixa text-break">{{ envio.feedback|default:"Nenhum parecer registrado."|linebreaksbr }}</div>
+                            {% else %}
+                                <p class="rs-card__sub">Aguardando o parecer do docente.</p>
+                            {% endif %}
+
+                            {% if envio.conteudo_enviado %}
+                                <details class="mt-3 pt-3 border-top">
+                                    <summary class="rs-historico__resumo fw-semibold">Ver versão enviada</summary>
+                                    {% with resumo=envio.conteudo_enviado %}
+                                        <div class="mt-3">
+                                            <div class="analise__dado text-break">
+                                                <span class="turma-info__rotulo">Título</span>
+                                                <p class="analise__titulo-projeto">{{ resumo.titulo_projeto }}</p>
+                                            </div>
+                                            <dl class="row g-3 mb-0">
+                                                <div class="col-sm-6">
+                                                    <dt class="turma-info__rotulo">Autores</dt>
+                                                    <dd class="analise__valor text-break mb-0">{{ resumo.nome_autores|linebreaksbr }}</dd>
+                                                </div>
+                                                <div class="col-sm-6">
+                                                    <dt class="turma-info__rotulo">Programas PEPICT</dt>
+                                                    <dd class="analise__valor text-break mb-0">{{ resumo.programas|join:" · "|default:"—" }}</dd>
+                                                </div>
+                                                <div class="col-12">
+                                                    <dt class="turma-info__rotulo">ODSs vinculados</dt>
+                                                    <dd class="analise__valor text-break mb-0">{{ resumo.ods|join:" · "|default:"—" }}</dd>
+                                                </div>
+                                            </dl>
+                                            {% include '_resumo_conteudo.html' with resumo=resumo only %}
+                                        </div>
+                                    {% endwith %}
+                                </details>
+                            {% else %}
+                                <p class="rs-card__sub mt-3">A versão do resumo deste envio não foi arquivada.</p>
+                            {% endif %}
+                        </div>
+                    </details>
+                </li>
+            {% endfor %}
+        </ol>
+    {% else %}
+        <p class="rs-card__sub mt-2">O resumo ainda não foi enviado para análise.</p>
+    {% endif %}
+</section>
