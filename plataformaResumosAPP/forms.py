@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth import get_user_model
-from .models import Turma, Programa, Projeto, ODS, Revista
+from .models import Turma, Programa, Projeto, ODS, Revista, FeedbackPlataforma
 
 Usuario = get_user_model()
 
@@ -180,4 +180,48 @@ class RevistaForm(forms.ModelForm):
             'revisao': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
             'diagramacao': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
             'organizadores': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
+        }
+
+
+class FeedbackPlataformaForm(forms.ModelForm):
+    class Meta:
+        model = FeedbackPlataforma
+        fields = (
+            'nota_navegacao', 'nota_clareza', 'nota_tarefa', 'nota_estabilidade',
+            'problemas', 'sugestoes',
+        )
+        labels = {
+            'nota_navegacao': 'Foi fácil encontrar a tela ou opção que você precisava?',
+            'nota_clareza': 'Ficou claro o que você precisava fazer em cada etapa?',
+            'nota_tarefa': 'Foi fácil realizar o que você veio fazer na plataforma?',
+            'nota_estabilidade': 'Com que frequência a plataforma funcionou sem erros durante esse uso?',
+            'problemas': 'Se encontrou um problema, em qual tela ele aconteceu e o que você estava tentando fazer?',
+            'sugestoes': 'Que mudança específica facilitaria seu uso da plataforma?',
+        }
+        help_texts = {
+            'nota_navegacao': '1 = Muito difícil · 5 = Muito fácil',
+            'nota_clareza': '1 = Nada claro · 5 = Totalmente claro',
+            'nota_tarefa': '1 = Muito difícil · 5 = Muito fácil',
+            'nota_estabilidade': '1 = Nunca · 5 = Sempre',
+        }
+        widgets = {
+            'nota_navegacao': forms.RadioSelect(attrs={'class': 'form-check-input'}),
+            'nota_clareza': forms.RadioSelect(attrs={'class': 'form-check-input'}),
+            'nota_tarefa': forms.RadioSelect(attrs={'class': 'form-check-input'}),
+            'nota_estabilidade': forms.RadioSelect(attrs={'class': 'form-check-input'}),
+            'problemas': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
+            'sugestoes': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
+        }
+        erros_nota = {
+            'required': 'Selecione uma nota.',
+            'invalid_choice': 'Selecione uma nota inteira de 1 a 5.',
+        }
+        erros_texto = {'max_length': 'Escreva até %(limit_value)d caracteres.'}
+        error_messages = {
+            'nota_navegacao': erros_nota,
+            'nota_clareza': erros_nota,
+            'nota_tarefa': erros_nota,
+            'nota_estabilidade': erros_nota,
+            'problemas': erros_texto,
+            'sugestoes': erros_texto,
         }

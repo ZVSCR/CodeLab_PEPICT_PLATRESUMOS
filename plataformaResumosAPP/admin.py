@@ -9,7 +9,8 @@ from .models import (
     Projeto,
     Submissao,
     Revista,
-    ProjetoRevista
+    ProjetoRevista,
+    FeedbackPlataforma,
 )
 
 @admin.register(Usuario)
@@ -163,3 +164,20 @@ class ProjetoRevistaAdmin(admin.ModelAdmin):
     list_filter = (
         'revista',
     )
+
+
+@admin.register(FeedbackPlataforma)
+class FeedbackPlataformaAdmin(admin.ModelAdmin):
+    list_display = (
+        'data_envio', 'tipo_usuario', 'nota_navegacao', 'nota_clareza',
+        'nota_tarefa', 'nota_estabilidade',
+    )
+    list_filter = ('tipo_usuario', 'data_envio')
+    ordering = ('-data_envio', '-pk')
+    readonly_fields = ('tipo_usuario', 'data_envio')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

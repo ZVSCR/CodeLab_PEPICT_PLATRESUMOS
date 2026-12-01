@@ -6,10 +6,13 @@ from itertools import groupby
 from .topdf import LatexPronto, to_pdf, escapa_latex
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout, get_user_model
-from .forms import LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma, ProjetoForm,BuscaUsuarioForm, RevistaForm
+from .forms import (
+    LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma,
+    ProjetoForm, BuscaUsuarioForm, RevistaForm, FeedbackPlataformaForm,
+)
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from django.http import FileResponse, HttpResponseForbidden
 from .models import Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista, ProjetoRevista,Usuario
 from django.db import IntegrityError, transaction
@@ -761,13 +764,19 @@ def gerencia_tipo_usuario_view(request):
     })
 
 
-# Páginas do rodapé (Central de ajuda e Privacidade) --------------------------
+# Páginas do rodapé ----------------------------------------------------------
 
 # Nome da URL do painel de cada perfil (tipo_usuario), usado no "Voltar"
 PAINEL_POR_TIPO = {
     1: 'dashboard_aluno',
     2: 'dashboard_professor',
     3: 'dashboard_coordenador',
+}
+
+EXEMPLO_FEEDBACK_POR_TIPO = {
+    1: 'Por exemplo, salvar um rascunho ou enviar um resumo.',
+    2: 'Por exemplo, avaliar um resumo enviado pela turma.',
+    3: 'Por exemplo, montar o Caderno de Resumos.',
 }
 
 
@@ -782,4 +791,26 @@ def ajuda_view(request):
 def privacidade_view(request):
     return render(request, 'privacidade.html', {
         'url_painel': PAINEL_POR_TIPO.get(request.user.tipo_usuario, 'dashboard_aluno'),
+    })
+
+
+@login_required(login_url='login')
+@require_http_methods(['GET', 'HEAD', 'POST'])
+def feedback_plataforma_view(request):
+    tipo_usuario = request.user.tipo_usuario
+    if request.method == 'POST':
+        form = FeedbackPlataformaForm(request.POST)
+        if form.is_valid():
+            feedback = form.save(commit=False)
+            feedback.tipo_usuario = tipo_usuario
+            feedback.save()
+            messages.success(request, 'Feedback enviado. Obrigado pela contribuição!')
+            return redirect('feedback_plataforma')
+    else:
+        form = FeedbackPlataformaForm()
+
+    return render(request, 'feedback.html', {
+        'form': form,
+        'url_painel': PAINEL_POR_TIPO.get(tipo_usuario, 'dashboard_aluno'),
+        'exemplo_tarefa': EXEMPLO_FEEDBACK_POR_TIPO.get(tipo_usuario),
     })

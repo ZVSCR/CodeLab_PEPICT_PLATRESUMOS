@@ -1,0 +1,49 @@
+{% extends 'base_app.html' %}
+
+{% block title %}Feedback sobre a plataforma{% endblock %}
+{% block nome_pagina %}Enviar feedback{% endblock %}
+
+{% block content %}
+    {% url url_painel as url_voltar %}
+    {% include '_voltar.html' with href=url_voltar texto='Voltar ao painel' %}
+
+    <section class="coord-card" aria-labelledby="titulo-feedback">
+        <h1 class="h3" id="titulo-feedback">Feedback sobre a plataforma</h1>
+        <p>Pense na última vez que você usou a plataforma. Selecione uma nota de 1 a 5 em cada pergunta.</p>
+
+        <form method="post">
+            {% csrf_token %}
+            {{ form.non_field_errors }}
+
+            {% for campo in form %}
+                {% if campo.use_fieldset %}
+                    <fieldset class="mb-4"{% if campo.aria_describedby %} aria-describedby="{{ campo.aria_describedby }}"{% endif %}>
+                        <legend class="fs-6 fw-semibold mb-1">{{ campo.label }}</legend>
+                        <div class="form-text mb-2" id="{{ campo.auto_id }}_helptext">
+                            {{ campo.help_text }}
+                            {% if campo.name == 'nota_tarefa' %}{{ exemplo_tarefa|default_if_none:'' }}{% endif %}
+                        </div>
+                        {% for opcao in campo %}
+                            {% if opcao.data.value %}
+                                <div class="form-check form-check-inline">
+                                    {{ opcao.tag }}
+                                    <label class="form-check-label" for="{{ opcao.id_for_label }}">{{ opcao.choice_label }}</label>
+                                </div>
+                            {% endif %}
+                        {% endfor %}
+                        {{ campo.errors }}
+                    </fieldset>
+                {% else %}
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ campo.id_for_label }}">{{ campo.label }} (opcional)</label>
+                        {{ campo }}
+                        {{ campo.errors }}
+                    </div>
+                {% endif %}
+            {% endfor %}
+
+            <p class="form-text">As respostas são armazenadas com seu perfil e a data do envio. Evite incluir nomes, e-mails ou outros dados pessoais nos comentários.</p>
+            <button class="btn btn-primary" type="submit">Enviar feedback</button>
+        </form>
+    </section>
+{% endblock %}

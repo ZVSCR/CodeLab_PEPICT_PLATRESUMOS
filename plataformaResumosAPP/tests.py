@@ -7,11 +7,16 @@ from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, TestCase
+from django.contrib.auth.models import Permission
+from django.db import IntegrityError, transaction
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 
 from . import topdf
-from .models import Usuario, Semestre, Turma, Projeto, Revista, ProjetoRevista, Inscricao, Submissao, ODS
+from .models import (
+    Usuario, Semestre, Turma, Projeto, Revista, ProjetoRevista, Inscricao,
+    Submissao, ODS, FeedbackPlataforma,
+)
 from .topdf import to_pdf
 from .views import TemporaryFileResponse, gera_capitulos
 
@@ -696,3 +701,102 @@ class GerenciaTipoUsuarioTest(TestCase):
     def test_so_coordenador_acessa(self):
         self.client.force_login(self.professor)
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+
+class FeedbackPlataformaTest(TestCase):
+    notas = {
+        'nota_navegacao': 1,
+        'nota_clareza': 3,
+        'nota_tarefa': 4,
+        'nota_estabilidade': 5,
+    }
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.professor = Usuario.objects.create_user('professor-feedback', tipo_usuario=2)
+
+    def setUp(self):
+        self.url = reverse('feedback_plataforma')
+        self.client.force_login(self.professor)
+
+    def test_exige_login_para_abrir_e_enviar(self):
+        self.client.logout()
+        destino = f'{reverse("login")}?next={self.url}'
+        self.assertRedirects(self.client.get(self.url), destino)
+        self.assertRedirects(self.client.post(self.url, self.notas), destino)
+        self.assertFalse(FeedbackPlataforma.objects.exists())
+
+    def test_formulario_tem_cinco_opcoes_por_nota_e_exemplo_do_perfil(self):
+        resposta = self.client.get(self.url)
+        for campo in self.notas:
+            self.assertContains(resposta, f'name="{campo}"', count=5)
+        self.assertContains(resposta, 'Por exemplo, avaliar um resumo enviado pela turma.')
+        self.assertContains(resposta, f'href="{reverse("dashboard_professor")}"')
+
+    def test_envia_comentarios_com_perfil_da_sessao_e_redireciona(self):
+        resposta = self.client.post(self.url, {
+            **self.notas,
+            'problemas': 'O filtro não abriu.',
+            'sugestoes': 'Mostrar a turma no título.',
+            'tipo_usuario': 3,
+            'usuario_id': self.professor.pk,
+        })
+        self.assertRedirects(resposta, self.url)
+        registro = FeedbackPlataforma.objects.get()
+        self.assertEqual(registro.tipo_usuario, self.professor.tipo_usuario)
+        self.assertFalse(any(campo.is_relation for campo in registro._meta.get_fields()))
+        self.assertIsNotNone(registro.data_envio)
+        self.assertEqual(registro.problemas, 'O filtro não abriu.')
+        self.assertEqual(registro.sugestoes, 'Mostrar a turma no título.')
+        self.assertEqual({campo: getattr(registro, campo) for campo in self.notas}, self.notas)
+
+    def test_aceita_envio_sem_comentarios_e_mostra_confirmacao(self):
+        resposta = self.client.post(self.url, self.notas, follow=True)
+        self.assertContains(resposta, 'Feedback enviado. Obrigado pela contribuição!')
+        registro = FeedbackPlataforma.objects.get()
+        self.assertEqual(registro.problemas, '')
+        self.assertEqual(registro.sugestoes, '')
+        self.client.get(self.url)
+        self.assertEqual(FeedbackPlataforma.objects.count(), 1)
+
+    def test_rejeita_notas_ausentes_ou_invalidas(self):
+        for campo in self.notas:
+            for valor in ('', '0', '6', '2.5'):
+                with self.subTest(campo=campo, valor=valor):
+                    resposta = self.client.post(self.url, {**self.notas, campo: valor})
+                    self.assertEqual(resposta.status_code, 200)
+                    self.assertIn(campo, resposta.context['form'].errors)
+        self.assertFalse(FeedbackPlataforma.objects.exists())
+
+    def test_banco_rejeita_notas_fora_do_intervalo(self):
+        for campo in self.notas:
+            for valor in (0, 6):
+                with self.subTest(campo=campo, valor=valor):
+                    notas = {**self.notas, campo: valor}
+                    with self.assertRaises(IntegrityError), transaction.atomic():
+                        FeedbackPlataforma.objects.create(tipo_usuario=2, **notas)
+
+    def test_post_exige_token_csrf(self):
+        cliente = Client(enforce_csrf_checks=True)
+        cliente.force_login(self.professor)
+        self.assertEqual(cliente.post(self.url, self.notas).status_code, 403)
+        self.assertFalse(FeedbackPlataforma.objects.exists())
+
+    def test_admin_requer_permissao_de_visualizacao(self):
+        registro = FeedbackPlataforma.objects.create(
+            tipo_usuario=2, problemas='O filtro não abriu.', **self.notas,
+        )
+        equipe = Usuario.objects.create_user('equipe-feedback', is_staff=True)
+        self.client.force_login(equipe)
+        url_lista = reverse('admin:plataformaResumosAPP_feedbackplataforma_changelist')
+        url_detalhe = reverse('admin:plataformaResumosAPP_feedbackplataforma_change', args=[registro.pk])
+        self.assertEqual(self.client.get(url_lista).status_code, 403)
+        self.assertEqual(self.client.get(url_detalhe).status_code, 403)
+
+        permissao = Permission.objects.get(
+            content_type__app_label='plataformaResumosAPP', codename='view_feedbackplataforma',
+        )
+        equipe.user_permissions.add(permissao)
+        self.assertContains(self.client.get(url_lista, {'tipo_usuario__exact': 2}), 'Professor')
+        self.assertContains(self.client.get(url_detalhe), registro.problemas)
+        self.assertEqual(self.client.post(url_detalhe, {'problemas': 'Outro relato'}).status_code, 403)

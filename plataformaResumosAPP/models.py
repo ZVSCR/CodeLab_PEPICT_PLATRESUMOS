@@ -295,3 +295,36 @@ class ProjetoRevista(models.Model):
 
     def __str__(self):
         return f'{self.projeto} na {self.revista}'
+
+
+class FeedbackPlataforma(models.Model):
+    NOTAS = tuple((nota, str(nota)) for nota in range(1, 6))
+
+    nota_navegacao = models.PositiveSmallIntegerField('Navegação', choices=NOTAS)
+    nota_clareza = models.PositiveSmallIntegerField('Clareza', choices=NOTAS)
+    nota_tarefa = models.PositiveSmallIntegerField('Tarefa', choices=NOTAS)
+    nota_estabilidade = models.PositiveSmallIntegerField('Estabilidade', choices=NOTAS)
+    problemas = models.TextField(max_length=2000, blank=True, default='')
+    sugestoes = models.TextField('Sugestões', max_length=2000, blank=True, default='')
+    tipo_usuario = models.PositiveSmallIntegerField(
+        'Perfil', choices=Usuario.TIPOS_USUARIO, editable=False
+    )
+    data_envio = models.DateTimeField('Data de envio', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'feedback da plataforma'
+        verbose_name_plural = 'feedbacks da plataforma'
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    nota_navegacao__range=(1, 5),
+                    nota_clareza__range=(1, 5),
+                    nota_tarefa__range=(1, 5),
+                    nota_estabilidade__range=(1, 5),
+                ),
+                name='feedback_plataforma_notas_entre_1_e_5',
+            ),
+        ]
+
+    def __str__(self):
+        return f'Feedback #{self.pk}'
