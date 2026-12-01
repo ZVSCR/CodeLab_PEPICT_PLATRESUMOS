@@ -11,7 +11,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from . import topdf
-from .models import Usuario, Semestre, Turma, Projeto, Revista, ProjetoRevista, Inscricao, Submissao, ODS
+from .models import Usuario, Semestre, Turma, Projeto, Revista, ProjetoRevista, Inscricao, Submissao, ODS, Programa
 from .topdf import to_pdf
 from .views import TemporaryFileResponse, gera_capitulos
 
@@ -369,6 +369,147 @@ class HistoricoSubmissoesTest(TestCase):
         self.assertContains(resposta, 'Avaliado em')
         self.assertContains(resposta, 'Resumo aprovado.')
         self.assertNotContains(resposta, 'name="decisao"')
+
+
+class ParecerCriteriosTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        coordenador = Usuario.objects.create_user('coord-criterios', tipo_usuario=3)
+        cls.professor = Usuario.objects.create_user('prof-criterios', tipo_usuario=2)
+        cls.aluno = Usuario.objects.create_user('aluno-criterios', tipo_usuario=1)
+        semestre = Semestre.objects.create(ano=2026, semestre=2, coordenador=coordenador)
+        cls.turma = Turma.objects.create(
+            responsavel=cls.professor, semestre=semestre, nome_turma='Turma',
+            codigo_acesso='CRIT1', disciplina='Disciplina', curso='Curso',
+        )
+        cls.inscricao = Inscricao.objects.create(aluno=cls.aluno, turma=cls.turma)
+        cls.projeto = Projeto.objects.create(
+            turma=cls.turma, aluno=cls.aluno, status_projeto=1, titulo_projeto='Resumo',
+            nome_autores='Aluno', objetivos_trabalho='Objetivos', metodologia_projeto='Metodologia',
+            resultados_projeto='Resultados', justificativa_ods='Justificativa', reflexao_projeto='Reflexão',
+        )
+        cls.projeto.programa.add(Programa.objects.create(nome='Educação e Sustentabilidade'))
+        cls.projeto.ods.add(ODS.objects.create(numero=4, nome='Educação de qualidade'))
+        cls.submissao = Submissao.objects.create(
+            projeto=cls.projeto, conteudo_enviado={'titulo_projeto': 'Resumo'},
+        )
+
+    def setUp(self):
+        self.url = reverse('projeto_analise', args=[self.projeto.pk])
+        self.url_turma = reverse('painel_turma', args=[self.turma.pk])
+        self.client.force_login(self.professor)
+
+    def dados_parecer(self, **alteracoes):
+        return {
+            'parecer_por_criterios': '1',
+            'submissao_id': self.submissao.pk,
+            'decisao': '1',
+            'objetivos_situacao': 'atende',
+            'metodologia_situacao': 'atende',
+            'resultados_situacao': 'atende',
+            'ods_situacao': 'atende',
+            **alteracoes,
+        }
+
+    def test_get_disponibiliza_formulario_com_os_quatro_criterios(self):
+        formulario = self.client.get(self.url).context['parecer_form']
+        self.assertFalse(formulario.is_bound)
+        self.assertEqual(
+            [item['situacao'].name for item in formulario.criterios],
+            ['objetivos_situacao', 'metodologia_situacao', 'resultados_situacao', 'ods_situacao'],
+        )
+
+    def test_aprova_com_sugestao_e_gera_parecer_ordenado_na_submissao(self):
+        resposta = self.client.post(self.url, self.dados_parecer(
+            resultados_situacao='sugestao', resultados_comentario='  Cite o produto desenvolvido.  ',
+            feedback='  Boa evolução.  ',
+        ))
+        self.assertRedirects(resposta, self.url_turma)
+        self.submissao.refresh_from_db()
+        self.projeto.refresh_from_db()
+        parecer = self.submissao.parecer_criterios
+        self.assertEqual([item['criterio'] for item in parecer], ['objetivos', 'metodologia', 'resultados', 'ods'])
+        self.assertEqual(parecer[2], {
+            'criterio': 'resultados',
+            'rotulo': 'Resultados',
+            'situacao': 'sugestao',
+            'rotulo_situacao': 'Sugestão de melhoria',
+            'comentario': 'Cite o produto desenvolvido.',
+        })
+        self.assertEqual(self.submissao.feedback, 'Boa evolução.')
+        self.assertEqual(self.submissao.resultado_submissao, 1)
+        self.assertEqual(self.projeto.status_projeto, 2)
+        self.assertIsNotNone(self.submissao.data_avaliacao)
+
+    def test_solicita_ajustes_e_preserva_o_parecer_no_historico_apos_reenvio(self):
+        resposta = self.client.post(self.url, self.dados_parecer(
+            decisao='2', metodologia_situacao='correcao', metodologia_comentario='Informe quantas oficinas ocorreram.',
+        ))
+        self.assertRedirects(resposta, self.url_turma)
+        self.projeto.refresh_from_db()
+        self.assertEqual(self.projeto.status_projeto, 3)
+
+        self.client.force_login(self.aluno)
+        resposta = self.client.post(reverse('submissao_projeto', args=[self.projeto.pk]))
+        self.assertRedirects(resposta, reverse('dashboard_aluno'))
+        historico = self.client.get(reverse('relatorio_projeto', args=[self.inscricao.pk])).context['submissoes']
+        novo, avaliado = historico
+        self.assertIsNone(novo.parecer_criterios)
+        self.assertEqual(novo.resultado_submissao, 0)
+        self.assertEqual(avaliado.pk, self.submissao.pk)
+        self.assertEqual(avaliado.resultado_submissao, 2)
+        self.assertEqual(avaliado.parecer_criterios[1]['comentario'], 'Informe quantas oficinas ocorreram.')
+
+        self.client.force_login(self.professor)
+        self.assertRedirects(self.client.post(self.url, self.dados_parecer()), self.url)
+        novo.refresh_from_db()
+        self.assertEqual(novo.resultado_submissao, 0)
+        self.assertIsNone(novo.parecer_criterios)
+
+    def test_recusa_criterios_sem_situacao_ou_sem_comentario_obrigatorio(self):
+        for alteracoes, campo in (
+            ({'ods_situacao': ''}, 'ods_situacao'),
+            ({'ods_situacao': 'outra'}, 'ods_situacao'),
+            ({'objetivos_situacao': 'sugestao', 'objetivos_comentario': '  '}, 'objetivos_comentario'),
+            ({'decisao': '2', 'ods_situacao': 'correcao'}, 'ods_comentario'),
+        ):
+            with self.subTest(alteracoes=alteracoes):
+                resposta = self.client.post(self.url, self.dados_parecer(**alteracoes))
+                self.assertEqual(resposta.status_code, 200)
+                self.assertIn(campo, resposta.context['parecer_form'].errors)
+        self.submissao.refresh_from_db()
+        self.projeto.refresh_from_db()
+        self.assertEqual(self.submissao.resultado_submissao, 0)
+        self.assertEqual(self.projeto.status_projeto, 1)
+        self.assertIsNone(self.submissao.parecer_criterios)
+
+    def test_recusa_decisoes_incompativeis_com_as_correcoes(self):
+        for alteracoes in (
+            {'decisao': '2'},
+            {'decisao': '1', 'objetivos_situacao': 'correcao', 'objetivos_comentario': 'Delimite o objetivo.'},
+        ):
+            with self.subTest(alteracoes=alteracoes):
+                resposta = self.client.post(self.url, self.dados_parecer(**alteracoes))
+                self.assertIn('decisao', resposta.context['parecer_form'].errors)
+        self.submissao.refresh_from_db()
+        self.assertEqual(self.submissao.resultado_submissao, 0)
+        self.assertIsNone(self.submissao.data_avaliacao)
+
+    def test_outro_professor_nao_registra_parecer_na_turma(self):
+        outro = Usuario.objects.create_user('outro-prof-criterios', tipo_usuario=2)
+        self.client.force_login(outro)
+        self.assertEqual(self.client.post(self.url, self.dados_parecer()).status_code, 404)
+        self.submissao.refresh_from_db()
+        self.assertIsNone(self.submissao.parecer_criterios)
+
+    def test_formulario_de_texto_livre_continua_funcionando(self):
+        resposta = self.client.post(self.url, {
+            'submissao_id': self.submissao.pk, 'decisao': '2', 'feedback': 'Parecer em texto livre.',
+        })
+        self.assertRedirects(resposta, self.url_turma)
+        self.submissao.refresh_from_db()
+        self.assertEqual(self.submissao.feedback, 'Parecer em texto livre.')
+        self.assertIsNone(self.submissao.parecer_criterios)
 
 
 class PdfResumoCoordenadorTest(TestCase):

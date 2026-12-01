@@ -6,7 +6,10 @@ from itertools import groupby
 from .topdf import LatexPronto, to_pdf, escapa_latex
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout, get_user_model
-from .forms import LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma, ProjetoForm,BuscaUsuarioForm, RevistaForm
+from .forms import (
+    LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma, ProjetoForm,
+    ParecerCriteriosForm, BuscaUsuarioForm, RevistaForm,
+)
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
@@ -402,7 +405,13 @@ def projeto_analise_view(request, projeto_id):
         return redirect('painel_turma', turma_id=projeto.turma.id)
  
     ja_avaliado = submissao.resultado_submissao != 0
- 
+    contexto = {
+        'projeto': projeto,
+        'submissao': submissao,
+        'submissoes': submissoes,
+        'ja_avaliado': ja_avaliado,
+    }
+
     if request.method == 'POST':
         if request.POST.get('submissao_id') != str(submissao.pk):
             messages.error(request, "Confira a submissão mais recente antes de registrar o parecer.")
@@ -412,17 +421,30 @@ def projeto_analise_view(request, projeto_id):
             messages.error(request, "Esta submissão já foi avaliada e não pode ser alterada.")
             return redirect('projeto_analise', projeto_id=projeto.id)
  
-        feedback = request.POST.get('feedback', '').strip()
-        decisao = request.POST.get('decisao')
- 
-        if decisao not in ['1', '2']:
-            messages.error(request, "Avaliação inválida.")
-            return redirect('projeto_analise', projeto_id=projeto.id)
- 
+        parecer_criterios = None
+        if 'parecer_por_criterios' in request.POST:
+            parecer_form = ParecerCriteriosForm(request.POST)
+            if not parecer_form.is_valid():
+                contexto['parecer_form'] = parecer_form
+                return render(request, 'professor/projeto_aluno.html', contexto)
+            feedback = parecer_form.cleaned_data['feedback']
+            decisao = parecer_form.cleaned_data['decisao']
+            parecer_criterios = parecer_form.cleaned_data['parecer_criterios']
+        else:
+            # O formulário de texto livre continua disponível durante a integração da interface.
+            feedback = request.POST.get('feedback', '').strip()
+            decisao = request.POST.get('decisao')
+            if decisao not in ['1', '2']:
+                messages.error(request, "Avaliação inválida.")
+                return redirect('projeto_analise', projeto_id=projeto.id)
+
         submissao.feedback = feedback
         submissao.resultado_submissao = int(decisao)
         submissao.data_avaliacao = timezone.now()
-        submissao.save(update_fields=['feedback', 'resultado_submissao', 'data_avaliacao'])
+        submissao.parecer_criterios = parecer_criterios
+        submissao.save(update_fields=[
+            'feedback', 'resultado_submissao', 'data_avaliacao', 'parecer_criterios',
+        ])
  
         projeto.status_projeto = 2 if decisao == '1' else 3
         projeto.save(update_fields=['status_projeto'])
@@ -430,12 +452,8 @@ def projeto_analise_view(request, projeto_id):
         messages.success(request, "Avaliação registrada com sucesso.")
         return redirect('painel_turma', turma_id=projeto.turma.id)
  
-    return render(request, "professor/projeto_aluno.html", {
-        'projeto': projeto,
-        'submissao': submissao,
-        'submissoes': submissoes,
-        'ja_avaliado': ja_avaliado,
-    })
+    contexto['parecer_form'] = ParecerCriteriosForm()
+    return render(request, 'professor/projeto_aluno.html', contexto)
 
 @login_required
 def turmas_coordenador_view(request):
