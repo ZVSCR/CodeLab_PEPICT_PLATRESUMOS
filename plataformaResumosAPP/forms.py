@@ -90,6 +90,21 @@ class CriacaoTurma(forms.ModelForm):
 
         }
 
+class PrazoTurmaForm(forms.ModelForm):
+    class Meta:
+        model = Turma
+        fields = ('prazo_entrega',)
+        widgets = {
+            'prazo_entrega': forms.DateInput(
+                format='%Y-%m-%d',
+                attrs={'type': 'date', 'class': 'form-control'},
+            ),
+        }
+        error_messages = {
+            'prazo_entrega': {'invalid': 'Informe uma data de entrega válida.'},
+        }
+
+
 class ProjetoForm(forms.ModelForm):
     class Meta:
         model = Projeto
