@@ -3,14 +3,18 @@ import random
 import string
 import tempfile
 from itertools import groupby
+from zoneinfo import ZoneInfo
 from .topdf import LatexPronto, to_pdf, escapa_latex
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout, get_user_model
-from .forms import LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma, ProjetoForm,BuscaUsuarioForm, RevistaForm
+from .forms import (
+    LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma,
+    PrazoTurmaForm, ProjetoForm, BuscaUsuarioForm, RevistaForm,
+)
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from django.http import FileResponse, HttpResponseForbidden
 from .models import Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista, ProjetoRevista,Usuario
 from django.db import IntegrityError, transaction
@@ -21,6 +25,10 @@ from django.utils import timezone
 from urllib.parse import urlencode
 
 User = get_user_model()
+
+
+def data_local_pepict():
+    return timezone.localdate(timezone=ZoneInfo('America/Sao_Paulo'))
 
 
 class TemporaryFileResponse(FileResponse):
@@ -101,16 +109,26 @@ def dashboard_aluno(request):
         return HttpResponseForbidden()
     
    
-    lista_inscricoes = Inscricao.objects.filter(aluno=request.user)
+    lista_inscricoes = Inscricao.objects.filter(aluno=request.user).select_related('turma')
+    projetos_aluno = Projeto.objects.filter(aluno=request.user)
+    projetos_por_turma = {
+        projeto.turma_id: projeto
+        for projeto in projetos_aluno.annotate(
+            ja_enviou=Exists(Submissao.objects.filter(projeto_id=OuterRef('pk'))),
+        )
+    }
+    hoje = data_local_pepict()
     
 
     for inscricao in lista_inscricoes:
-        inscricao.projeto_vinculado = Projeto.objects.filter(aluno=request.user, turma=inscricao.turma).first()
+        projeto = projetos_por_turma.get(inscricao.turma_id)
+        inscricao.projeto_vinculado = projeto
+        inscricao.ja_enviou = projeto is not None and projeto.ja_enviou
+        inscricao.prazo_vencido = inscricao.turma.prazo_vencido(hoje)
 
     # Contadores do painel: turmas do semestre mais recente,
     # resumos editáveis (Rascunho/Rejeitado) e resumos aguardando avaliação (Em análise)
     semestre_atual = Semestre.objects.order_by('-ano', '-semestre').first()
-    projetos_aluno = Projeto.objects.filter(aluno=request.user)
 
     return render(request, 'aluno/dashboard_aluno.html', {
         'lista_inscricoes': lista_inscricoes,
@@ -352,6 +370,7 @@ def submissao_view(request, projeto_id):
     return redirect('dashboard_aluno')
 
 @login_required
+@require_http_methods(['GET', 'HEAD', 'POST'])
 def painel_turma_view(request, turma_id):
     if request.user.tipo_usuario != 2:
         return HttpResponseForbidden()
@@ -362,6 +381,28 @@ def painel_turma_view(request, turma_id):
         id=turma_id,
         responsavel=request.user
     )
+
+@login_required
+@require_http_methods(['GET', 'HEAD', 'POST'])
+def painel_turma_view(request, turma_id):
+    if request.user.tipo_usuario != 2:
+        return HttpResponseForbidden()
+
+    turma = get_object_or_404(
+        Turma.objects.select_related('semestre', 'responsavel'),
+        id=turma_id,
+        responsavel=request.user
+    )
+
+    prazo_form = PrazoTurmaForm(
+        request.POST if request.method == 'POST' else None,
+        instance=turma,
+    )
+    if request.method == 'POST' and prazo_form.is_valid():
+        turma = prazo_form.save(commit=False)
+        turma.save(update_fields=['prazo_entrega'])
+        messages.success(request, "Prazo de entrega atualizado.")
+        return redirect('painel_turma', turma_id=turma.pk)
 
     submissoes_projeto = Submissao.objects.filter(projeto_id=OuterRef('pk'))
     projetos_submetidos = Projeto.objects.filter(turma=turma).filter(Exists(submissoes_projeto))
@@ -394,13 +435,27 @@ def painel_turma_view(request, turma_id):
     ).order_by(*ordem)
     pagina_projetos = Paginator(fila, 20).get_page(request.GET.get('pagina'))
 
+    inscricoes = Inscricao.objects.filter(turma=turma)
+    alunos_com_envio = set(projetos_submetidos.values_list('aluno_id', flat=True))
+    inscricoes_sem_envio = list(
+        inscricoes.exclude(aluno_id__in=alunos_com_envio)
+        .select_related('aluno')
+        .order_by('aluno__first_name', 'aluno__last_name', 'aluno__username')
+    )
+
     return render(request, 'professor/painel_turma.html', {
         'turma': turma,
         'projetos': pagina_projetos.object_list,
         'pagina_projetos': pagina_projetos,
         'situacao': situacao,
         'q': q,
+        'prazo_form': prazo_form,
+        'prazo_vencido': turma.prazo_vencido(data_local_pepict()),
+        'inscricoes_sem_envio': inscricoes_sem_envio,
+        'stat_inscritos': inscricoes.count(),
+        'stat_sem_envio': len(inscricoes_sem_envio),
         **totais,
+    })
     })
 
 @login_required
