@@ -1164,6 +1164,8 @@ body {
 .analise__texto { color: #495057; line-height: 1.6; overflow-wrap: anywhere; }
 .analise__texto p:last-child { margin-bottom: 0; }
 
+.rs-historico__resumo { cursor: pointer; }
+
 /* Lateral */
 .analise__lateral-titulo { font-size: 1.15rem; font-weight: 500; margin: 0; }
 .analise__pdf { padding-top: 1rem; border-top: 1px solid #eceef1; }

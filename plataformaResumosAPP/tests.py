@@ -308,6 +308,69 @@ class RascunhoEEnvioTest(TestCase):
         self.assertEqual(primeira.feedback, 'Primeiro parecer')
 
 
+class HistoricoSubmissoesTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.aluno = Usuario.objects.create_user('aluno-historico', tipo_usuario=1)
+        cls.professor = Usuario.objects.create_user('professor-historico', tipo_usuario=2)
+        coordenador = Usuario.objects.create_user('coord-historico', tipo_usuario=3)
+        semestre = Semestre.objects.create(ano=2026, semestre=2, coordenador=coordenador)
+        turma = Turma.objects.create(
+            responsavel=cls.professor, semestre=semestre, nome_turma='Turma',
+            codigo_acesso='HIST', disciplina='Disciplina', curso='Curso',
+        )
+        inscricao = Inscricao.objects.create(aluno=cls.aluno, turma=turma)
+        projeto = Projeto.objects.create(
+            aluno=cls.aluno, turma=turma, titulo_projeto='Título atual', status_projeto=1,
+        )
+        cls.legado = Submissao.objects.create(
+            projeto=projeto, resultado_submissao=2, feedback='Revise os objetivos.',
+        )
+        cls.arquivado = Submissao.objects.create(
+            projeto=projeto, conteudo_enviado={
+                'titulo_projeto': 'Título arquivado',
+                'objetivos_trabalho': '<b>Objetivo enviado</b>',
+                'programas': ['Programa arquivado'],
+            },
+        )
+        Submissao.objects.filter(pk=cls.legado.pk).update(data_submissao=cls.arquivado.data_submissao)
+        cls.url_aluno = reverse('relatorio_projeto', args=[inscricao.pk])
+        cls.url_professor = reverse('projeto_analise', args=[projeto.pk])
+
+    def test_historico_e_versao_enviada_aparecem_nas_duas_telas(self):
+        for usuario, url in ((self.aluno, self.url_aluno), (self.professor, self.url_professor)):
+            with self.subTest(perfil=usuario.tipo_usuario):
+                self.client.force_login(usuario)
+                resposta = self.client.get(url)
+                self.assertContains(resposta, 'Histórico de submissões')
+                self.assertContains(resposta, 'href="#historico-submissoes"')
+                self.assertEqual(resposta.context['submissoes'], [self.arquivado, self.legado])
+                self.assertContains(resposta, 'Aguardando o parecer do docente.')
+                self.assertContains(resposta, 'Revise os objetivos.')
+                self.assertContains(resposta, 'Título arquivado')
+                self.assertContains(resposta, 'Programa arquivado')
+                self.assertContains(resposta, '&lt;b&gt;Objetivo enviado&lt;/b&gt;')
+                self.assertContains(resposta, 'Ver versão enviada', count=1)
+                self.assertContains(resposta, 'A versão do resumo deste envio não foi arquivada.', count=1)
+
+    def test_historico_e_restrito_ao_dono_e_ao_docente_da_turma(self):
+        for tipo, url in ((1, self.url_aluno), (2, self.url_professor)):
+            with self.subTest(perfil=tipo):
+                usuario = Usuario.objects.create_user(f'outro-{tipo}', tipo_usuario=tipo)
+                self.client.force_login(usuario)
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_ja_avaliado_exibe_parecer_e_nao_abre_formulario_de_avaliacao(self):
+        Submissao.objects.filter(pk=self.arquivado.pk).update(
+            resultado_submissao=1, data_avaliacao=self.arquivado.data_submissao, feedback='Resumo aprovado.',
+        )
+        self.client.force_login(self.professor)
+        resposta = self.client.get(self.url_professor)
+        self.assertContains(resposta, 'Avaliado em')
+        self.assertContains(resposta, 'Resumo aprovado.')
+        self.assertNotContains(resposta, 'name="decisao"')
+
+
 class PdfResumoCoordenadorTest(TestCase):
     """Issue #15: o coordenador baixa o PDF de qualquer resumo aprovado."""
 

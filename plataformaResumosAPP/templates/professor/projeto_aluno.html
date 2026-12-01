@@ -12,7 +12,7 @@
             <p class="painel-coord__sobretitulo">{{ projeto.turma.disciplina }}</p>
             <h2 class="painel-coord__titulo">Análise do Resumo</h2>
             <p class="painel-coord__sub">
-                {% if ja_avaliado %}Leia o projeto submetido e o parecer registrado ao final.{% else %}Leia o projeto submetido e registre seu parecer ao final.{% endif %}
+                {% if ja_avaliado %}Consulte os pareceres registrados no histórico de submissões.{% else %}Leia o projeto submetido e registre seu parecer ao final.{% endif %}
             </p>
         </div>
     </div>
@@ -55,31 +55,22 @@
                     <span class="rs-acoes__valor">{{ projeto.turma.responsavel.get_full_name|default:projeto.turma.responsavel.username }}</span>
                 </div>
 
-                <div class="d-grid analise__pdf">
+                <div class="d-grid gap-2 analise__pdf">
                     <a href="{% url 'pdf_resumo' projeto.id %}" class="btn btn-light border btn-sm">Baixar PDF do Resumo</a>
+                    <a href="#historico-submissoes" class="btn btn-light border btn-sm">Ver histórico de submissões</a>
                 </div>
 
                 <div class="rs-dica mt-0">
                     <p class="rs-aviso__titulo">Somente leitura</p>
-                    <p class="mb-0">O resumo preserva a versão enviada pelo aluno. Registre sugestões no parecer, sem alterar o documento.</p>
+                    <p class="mb-0">Consulte no histórico as versões registradas em cada envio.</p>
                 </div>
             </aside>
         </div>
     </div>
 
-    {# (D) Avaliação do resumo: formulário ou parecer já registrado #}
-    <section class="rs-card mt-4" aria-labelledby="titulo-avaliacao">
-        <h3 id="titulo-avaliacao" class="rs-card__titulo">Avaliação do resumo</h3>
-
-        {% if ja_avaliado %}
-            <p class="rs-card__sub mb-3">Parecer registrado para esta submissão.</p>
-
-            <p class="rs-campo__rotulo">Feedback / Parecer</p>
-            <p class="rs-campo__ajuda">Resultado: <strong>{{ submissao.get_resultado_submissao_display }}</strong></p>
-            <div class="rs-avaliacao__caixa">{{ submissao.feedback|default:"Nenhum feedback informado."|linebreaksbr }}</div>
-
-            <p class="rs-avaliacao__rodape">Esta submissão já foi avaliada e não pode ser alterada.</p>
-        {% else %}
+    {% if not ja_avaliado %}
+        <section class="rs-card mt-4" aria-labelledby="titulo-avaliacao">
+            <h3 id="titulo-avaliacao" class="rs-card__titulo">Avaliação do resumo</h3>
             <p class="rs-card__sub mb-3">Registre orientações claras para o aluno antes de concluir a análise.</p>
 
             <form method="post">
@@ -99,6 +90,8 @@
                     </div>
                 </div>
             </form>
-        {% endif %}
-    </section>
+        </section>
+    {% endif %}
+
+    {% include '_historico_submissoes.html' with submissoes=submissoes only %}
 {% endblock %}

@@ -286,12 +286,13 @@ def relatorio_view(request, inscricao_id):
     else:
         form = ProjetoForm(instance=projeto)
 
-    submissao = projeto.submissoes.first()
- 
+    submissoes = list(projeto.submissoes.all())
+
     return render(request, "aluno/relatorio.html", {
         "projeto": projeto,
         "form": form,
-        "submissao": submissao,
+        "submissao": next(iter(submissoes), None),
+        "submissoes": submissoes,
         "editavel": projeto.status_projeto in [0, 3],
         # (id da seção no template, nome mostrado no card de progresso)
         "secoes_progresso": [
@@ -388,8 +389,13 @@ def projeto_analise_view(request, projeto_id):
     if request.method == 'POST':
         projetos = projetos.select_for_update(of=('self',))
     projeto = get_object_or_404(projetos, id=projeto_id, turma__responsavel=request.user)
- 
-    submissao = projeto.submissoes.first()
+
+    submissoes = projeto.submissoes.all()
+    if request.method == 'POST':
+        submissao = submissoes.first()
+    else:
+        submissoes = list(submissoes)
+        submissao = next(iter(submissoes), None)
  
     if not submissao:
         messages.error(request, "Este projeto não possui submissões.")
@@ -427,6 +433,7 @@ def projeto_analise_view(request, projeto_id):
     return render(request, "professor/projeto_aluno.html", {
         'projeto': projeto,
         'submissao': submissao,
+        'submissoes': submissoes,
         'ja_avaliado': ja_avaliado,
     })
 
