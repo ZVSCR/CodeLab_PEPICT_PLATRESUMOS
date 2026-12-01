@@ -141,6 +141,119 @@ class CriarTurmaSemestreTest(TestCase):
         self.assertEqual(Turma.objects.get().semestre, atual)
 
 
+class FilaAvaliacaoTest(TestCase):
+    @staticmethod
+    def criar_projeto(turma, usuario, titulo, status=1, envios=(), **dados_aluno):
+        aluno = Usuario.objects.create_user(usuario, tipo_usuario=1, **dados_aluno)
+        projeto = Projeto.objects.create(
+            turma=turma, aluno=aluno, titulo_projeto=titulo, status_projeto=status,
+        )
+        for dia, resultado in envios:
+            envio = Submissao.objects.create(projeto=projeto, resultado_submissao=resultado)
+            Submissao.objects.filter(pk=envio.pk).update(data_submissao=datetime(2026, 10, dia, tzinfo=UTC))
+        return projeto
+
+    @classmethod
+    def setUpTestData(cls):
+        coordenador = Usuario.objects.create_user('coord-fila', tipo_usuario=3)
+        cls.professor = Usuario.objects.create_user('prof-fila', tipo_usuario=2)
+        cls.outro_professor = Usuario.objects.create_user('outro-prof-fila', tipo_usuario=2)
+        semestre = Semestre.objects.create(ano=2026, semestre=2, coordenador=coordenador)
+        cls.turma = Turma.objects.create(
+            responsavel=cls.professor, semestre=semestre, nome_turma='Turma da fila',
+            codigo_acesso='FILA1', disciplina='Disciplina', curso='Curso',
+        )
+        outra_turma = Turma.objects.create(
+            responsavel=cls.professor, semestre=semestre, nome_turma='Outra turma',
+            codigo_acesso='FILA2', disciplina='Disciplina', curso='Curso',
+        )
+
+        cls.antigo = cls.criar_projeto(
+            cls.turma, 'ana-fila', 'Rodas de conversa', envios=((8, 0),),
+            first_name='Ana', last_name='Silva',
+        )
+        cls.empatado = cls.criar_projeto(cls.turma, 'caio-fila', 'Empate', envios=((8, 0),))
+        cls.reenviado = cls.criar_projeto(
+            cls.turma, 'bia-reenvio', 'Segunda versão', envios=((1, 2), (18, 0)),
+        )
+        cls.aprovado = cls.criar_projeto(
+            cls.turma, 'alice-fila', 'Rodas de apoio', status=2, envios=((19, 1),),
+        )
+        cls.rejeitado = cls.criar_projeto(
+            cls.turma, 'pedro-fila', 'Projeto rejeitado', status=3, envios=((20, 2),),
+        )
+        cls.criar_projeto(cls.turma, 'rascunho-fila', 'Rascunho da turma', status=0)
+        cls.criar_projeto(outra_turma, 'dani-fila', 'Envio de outra turma', envios=((2, 0),))
+
+    def setUp(self):
+        self.url = reverse('painel_turma', args=[self.turma.pk])
+        self.client.force_login(self.professor)
+
+    def test_fila_padrao_ordena_pela_data_do_ultimo_envio_e_desempata_por_id(self):
+        resposta = self.client.get(self.url)
+        fila = list(resposta.context['projetos'])
+        self.assertEqual(resposta.context['situacao'], 'em_analise')
+        self.assertEqual(fila, [self.antigo, self.empatado, self.reenviado])
+        self.assertEqual(fila[-1].data_envio, datetime(2026, 10, 18, tzinfo=UTC))
+        self.assertEqual(resposta.context['stat_submetidos'], 5)
+        self.assertEqual(resposta.context['stat_em_analise'], 3)
+        self.assertEqual(resposta.context['stat_aprovados'], 1)
+
+    def test_demais_filtros_incluem_somente_enviados_e_ordem_decrescente(self):
+        for situacao, esperado in (
+            ('aprovado', [self.aprovado]),
+            ('rejeitado', [self.rejeitado]),
+            ('todos', [self.rejeitado, self.aprovado, self.reenviado, self.empatado, self.antigo]),
+        ):
+            with self.subTest(situacao=situacao):
+                resposta = self.client.get(self.url, {'situacao': situacao})
+                self.assertEqual(list(resposta.context['projetos']), esperado)
+
+    def test_busca_por_nome_completo_usuario_e_titulo_combina_com_situacao(self):
+        for filtros, esperado in (
+            ({'q': '  aNa SiLvA  '}, [self.antigo]),
+            ({'q': 'BIA-REENVIO'}, [self.reenviado]),
+            ({'q': 'rodas', 'situacao': 'aprovado'}, [self.aprovado]),
+            ({'q': 'rodas', 'situacao': 'todos'}, [self.aprovado, self.antigo]),
+        ):
+            with self.subTest(filtros=filtros):
+                resposta = self.client.get(self.url, filtros)
+                self.assertEqual(list(resposta.context['projetos']), esperado)
+                self.assertEqual(resposta.context['q'], filtros['q'].strip())
+                self.assertEqual(resposta.context['stat_submetidos'], 5)
+
+    def test_busca_sem_resultados_preserva_totais_da_turma(self):
+        resposta = self.client.get(self.url, {'q': 'Sem correspondência'})
+        self.assertEqual(list(resposta.context['projetos']), [])
+        self.assertEqual(resposta.context['pagina_projetos'].paginator.count, 0)
+        self.assertEqual(resposta.context['stat_submetidos'], 5)
+
+    def test_parametros_invalidos_usam_fila_padrao_e_primeira_pagina(self):
+        resposta = self.client.get(self.url, {'situacao': 'invalida', 'pagina': 'abc'})
+        self.assertEqual(resposta.context['situacao'], 'em_analise')
+        self.assertEqual(resposta.context['pagina_projetos'].number, 1)
+        self.assertEqual(list(resposta.context['projetos']), [self.antigo, self.empatado, self.reenviado])
+
+    def test_paginacao_mantem_filtros_e_ordem_em_caso_de_empate(self):
+        projetos = [
+            self.criar_projeto(self.turma, f'lote-{indice}', 'Projeto paginado', envios=((10, 0),))
+            for indice in range(21)
+        ]
+        filtros = {'q': 'projeto paginado', 'situacao': 'em_analise'}
+        primeira = self.client.get(self.url, filtros).context
+        segunda = self.client.get(self.url, {**filtros, 'pagina': '2'}).context
+        self.assertEqual(primeira['pagina_projetos'].paginator.count, 21)
+        self.assertEqual(list(primeira['projetos']), projetos[:20])
+        self.assertEqual(list(segunda['projetos']), projetos[20:])
+        self.assertEqual(segunda['stat_submetidos'], 26)
+
+    def test_outro_professor_e_aluno_nao_consultam_fila_da_turma(self):
+        self.client.force_login(self.outro_professor)
+        self.assertEqual(self.client.get(self.url, {'situacao': 'todos'}).status_code, 404)
+        self.client.force_login(self.antigo.aluno)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+
 class PrazoTurmaTest(TestCase):
     @classmethod
     def setUpTestData(cls):
