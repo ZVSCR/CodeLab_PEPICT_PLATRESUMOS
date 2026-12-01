@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
@@ -13,7 +14,7 @@ from django.urls import reverse
 from . import topdf
 from .models import Usuario, Semestre, Turma, Projeto, Revista, ProjetoRevista, Inscricao, Submissao, ODS
 from .topdf import to_pdf
-from .views import TemporaryFileResponse, gera_capitulos
+from .views import TemporaryFileResponse, data_local_pepict, gera_capitulos
 
 TEXTO_ESPECIAL = r'50% a_b [x] "q" #1 & $2 ~ ^ {c} \input{/etc/passwd}'
 # Exemplo da issue #32: caracteres que o pdflatex não conhece derrubavam o PDF
@@ -140,6 +141,121 @@ class CriarTurmaSemestreTest(TestCase):
         self.assertEqual(Turma.objects.get().semestre, atual)
 
 
+class PrazoTurmaTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        coordenador = Usuario.objects.create_user('coord-prazo', tipo_usuario=3)
+        cls.professor = Usuario.objects.create_user('prof-prazo', tipo_usuario=2)
+        cls.outro_professor = Usuario.objects.create_user('outro-prof-prazo', tipo_usuario=2)
+        cls.aluno = Usuario.objects.create_user('aluno-prazo', tipo_usuario=1)
+        cls.semestre = Semestre.objects.create(ano=2026, semestre=2, coordenador=coordenador)
+        cls.turma = Turma.objects.create(
+            responsavel=cls.professor, semestre=cls.semestre, nome_turma='Turma do prazo',
+            codigo_acesso='PRAZO1', disciplina='Disciplina', curso='Curso',
+        )
+        cls.inscricao = Inscricao.objects.create(turma=cls.turma, aluno=cls.aluno)
+        cls.url = reverse('painel_turma', args=[cls.turma.pk])
+
+    def test_professor_define_altera_e_limpa_prazo(self):
+        self.client.force_login(self.professor)
+        for dados, esperado in (
+            ('2026-10-20', date(2026, 10, 20)),
+            ('2026-10-25', date(2026, 10, 25)),
+            ('', None),
+        ):
+            with self.subTest(prazo=dados):
+                resposta = self.client.post(self.url, {'prazo_entrega': dados})
+                self.assertRedirects(resposta, self.url, fetch_redirect_response=False)
+                self.turma.refresh_from_db()
+                self.assertEqual(self.turma.prazo_entrega, esperado)
+                painel = self.client.get(self.url)
+                self.assertEqual(painel.context['prazo_form']['prazo_entrega'].value(), esperado)
+
+    def test_prazo_invalido_preserva_data_anterior(self):
+        Turma.objects.filter(pk=self.turma.pk).update(prazo_entrega=date(2026, 10, 20))
+        self.client.force_login(self.professor)
+        resposta = self.client.post(self.url, {'prazo_entrega': '2026-02-30'})
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertFormError(
+            resposta.context['prazo_form'], 'prazo_entrega', 'Informe uma data de entrega válida.',
+        )
+        self.turma.refresh_from_db()
+        self.assertEqual(self.turma.prazo_entrega, date(2026, 10, 20))
+
+    def test_so_professor_responsavel_pode_alterar_prazo(self):
+        for usuario, codigo in ((self.aluno, 403), (self.outro_professor, 404)):
+            with self.subTest(usuario=usuario.username):
+                self.client.force_login(usuario)
+                resposta = self.client.post(self.url, {'prazo_entrega': '2026-10-20'})
+                self.assertEqual(resposta.status_code, codigo)
+        self.turma.refresh_from_db()
+        self.assertIsNone(self.turma.prazo_entrega)
+
+    def test_painel_professor_distingue_rascunho_envio_e_outra_turma(self):
+        aluno_rascunho = Usuario.objects.create_user('rascunho-prazo', tipo_usuario=1)
+        aluno_com_envio = Usuario.objects.create_user('enviou-prazo', tipo_usuario=1)
+        inscricao_rascunho = Inscricao.objects.create(turma=self.turma, aluno=aluno_rascunho)
+        Inscricao.objects.create(turma=self.turma, aluno=aluno_com_envio)
+        Projeto.objects.create(turma=self.turma, aluno=aluno_rascunho, titulo_projeto='Rascunho')
+        projeto = Projeto.objects.create(
+            turma=self.turma, aluno=aluno_com_envio, titulo_projeto='Entregue', status_projeto=3,
+        )
+        Submissao.objects.create(projeto=projeto, resultado_submissao=2)
+        outra_turma = Turma.objects.create(
+            responsavel=self.professor, semestre=self.semestre, nome_turma='Outra turma',
+            codigo_acesso='PRAZO2', disciplina='Disciplina', curso='Curso',
+        )
+        projeto_outra_turma = Projeto.objects.create(
+            turma=outra_turma, aluno=self.aluno, titulo_projeto='Enviado na outra turma',
+        )
+        Submissao.objects.create(projeto=projeto_outra_turma)
+        Turma.objects.filter(pk=self.turma.pk).update(prazo_entrega=date(2026, 10, 20))
+        self.client.force_login(self.professor)
+
+        with patch('plataformaResumosAPP.views.data_local_pepict', return_value=date(2026, 10, 21)):
+            contexto = self.client.get(self.url).context
+
+        self.assertTrue(contexto['prazo_vencido'])
+        self.assertEqual(contexto['stat_inscritos'], 3)
+        self.assertEqual(contexto['stat_submetidos'], 1)
+        self.assertEqual(contexto['stat_sem_envio'], 2)
+        self.assertCountEqual(contexto['inscricoes_sem_envio'], [self.inscricao, inscricao_rascunho])
+
+    def test_dashboard_aluno_expoe_data_vencimento_e_envio(self):
+        prazo = date(2026, 10, 20)
+        self.client.force_login(self.aluno)
+        url = reverse('dashboard_aluno')
+        inscricao = next(iter(self.client.get(url).context['lista_inscricoes']))
+        self.assertIsNone(inscricao.turma.prazo_entrega)
+        self.assertFalse(inscricao.prazo_vencido)
+        self.assertFalse(inscricao.ja_enviou)
+
+        Turma.objects.filter(pk=self.turma.pk).update(prazo_entrega=prazo)
+        with patch('plataformaResumosAPP.views.data_local_pepict', return_value=prazo):
+            inscricao = next(iter(self.client.get(url).context['lista_inscricoes']))
+        self.assertEqual(inscricao.turma.prazo_entrega, prazo)
+        self.assertFalse(inscricao.prazo_vencido)
+        self.assertFalse(inscricao.ja_enviou)
+
+        projeto = Projeto.objects.create(
+            turma=self.turma, aluno=self.aluno, titulo_projeto='Entregue', status_projeto=1,
+        )
+        Submissao.objects.create(projeto=projeto)
+        with patch('plataformaResumosAPP.views.data_local_pepict', return_value=date(2026, 10, 21)):
+            inscricao = next(iter(self.client.get(url).context['lista_inscricoes']))
+        self.assertTrue(inscricao.prazo_vencido)
+        self.assertTrue(inscricao.ja_enviou)
+
+
+class DataLocalPepictTest(SimpleTestCase):
+    def test_dia_do_prazo_vira_meia_noite_em_sao_paulo(self):
+        for hora_utc, dia_local in ((2, 20), (3, 21)):
+            agora = datetime(2026, 10, 21, hora_utc, 0, tzinfo=UTC)
+            with self.subTest(hora_utc=hora_utc), patch('plataformaResumosAPP.views.timezone.now', return_value=agora):
+                self.assertEqual(data_local_pepict(), date(2026, 10, dia_local))
+
+
 class RascunhoEEnvioTest(TestCase):
     """Issues #17 e #18: rascunho aceita campos vazios; envio salva, valida e só então envia."""
 
@@ -210,6 +326,12 @@ class RascunhoEEnvioTest(TestCase):
         self.assertEqual(self.projeto.objetivos_trabalho, 'Digitado agora')  # nada digitado se perde
         self.assertEqual(self.projeto.status_projeto, 1)
         self.assertEqual(Submissao.objects.filter(projeto=self.projeto).count(), 1)
+
+    def test_prazo_vencido_mantem_envio_disponivel(self):
+        Turma.objects.filter(pk=self.turma.pk).update(prazo_entrega=date(2000, 1, 1))
+        resposta = self.client.post(self.url, self._completo(acao='enviar'))
+        self.assertRedirects(resposta, reverse('dashboard_aluno'))
+        self.assertTrue(Submissao.objects.filter(projeto=self.projeto).exists())
 
     def test_enviar_incompleto_salva_rascunho_e_mostra_erros(self):
         resposta = self.client.post(self.url, self._completo(metodologia_projeto='', objetivos_trabalho='Novo', acao='enviar'))

@@ -110,6 +110,10 @@ class Turma(models.Model):
     curso = models.CharField(
         max_length=255
     )
+    prazo_entrega = models.DateField('Prazo de entrega', blank=True, null=True)
+
+    def prazo_vencido(self, data_referencia):
+        return self.prazo_entrega is not None and self.prazo_entrega < data_referencia
 
     def __str__(self):
         return f'{self.nome_turma} - {self.disciplina} ({self.semestre})'
