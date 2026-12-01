@@ -231,6 +231,7 @@ class Submissao(models.Model):
 
     conteudo_enviado = models.JSONField(null=True, blank=True, editable=False)
     data_avaliacao = models.DateTimeField(null=True, blank=True, editable=False)
+    parecer_criterios = models.JSONField(null=True, blank=True, editable=False)
 
     class Meta:
         ordering = ('-data_submissao', '-pk')
