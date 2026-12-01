@@ -2,6 +2,7 @@ import os
 import random
 import string
 import tempfile
+from io import BytesIO
 from itertools import groupby
 from zoneinfo import ZoneInfo
 from .topdf import LatexPronto, to_pdf, escapa_latex
@@ -16,7 +17,10 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.views.decorators.http import require_http_methods, require_POST
 from django.http import FileResponse, HttpResponseForbidden
-from .models import Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista, ProjetoRevista,Usuario
+from .models import (
+    Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista,
+    FechamentoRevista, ProjetoRevista, Usuario,
+)
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Prefetch, Q, Subquery, Value
 from django.db.models.functions import Concat
@@ -576,22 +580,21 @@ def projetos_aprovados_view(request, turma_id):
         defaults={'titulo': f'Revista {turma.semestre}'}
     )
 
-    projetos_na_revista = set(
-        ProjetoRevista.objects.filter(revista=revista).values_list('projeto_id', flat=True)
-    )
-
     # Cada interruptor da tela envia um projeto por vez: incluir=1 liga, sem incluir desliga
     if request.method == 'POST':
         projeto = get_object_or_404(Projeto, id=request.POST.get('projeto_id'), turma=turma, status_projeto=2)
-
-        if request.POST.get('incluir') == '1':
-            _, criado = ProjetoRevista.objects.get_or_create(revista=revista, projeto=projeto)
-            if criado:
-                messages.success(request, f'"{projeto.titulo_projeto}" foi incluído na {revista.titulo}.')
-        else:
-            removidos, _ = ProjetoRevista.objects.filter(revista=revista, projeto=projeto).delete()
-            if removidos:
-                messages.info(request, f'"{projeto.titulo_projeto}" foi retirado da {revista.titulo}.')
+        with transaction.atomic():
+            revista = get_object_or_404(Revista.objects.select_for_update(), pk=revista.pk)
+            if FechamentoRevista.objects.filter(revista=revista).exists():
+                messages.error(request, 'A seleção de resumos do caderno fechado está disponível para consulta.')
+            elif request.POST.get('incluir') == '1':
+                _, criado = ProjetoRevista.objects.get_or_create(revista=revista, projeto=projeto)
+                if criado:
+                    messages.success(request, f'"{projeto.titulo_projeto}" foi incluído na {revista.titulo}.')
+            else:
+                removidos, _ = ProjetoRevista.objects.filter(revista=revista, projeto=projeto).delete()
+                if removidos:
+                    messages.info(request, f'"{projeto.titulo_projeto}" foi retirado da {revista.titulo}.')
 
         # O botão da tela de leitura volta para ela mesma
         if request.POST.get('voltar') == 'leitura':
@@ -599,6 +602,14 @@ def projetos_aprovados_view(request, turma_id):
 
         # volta para o mesmo card em vez do topo da página
         return redirect(reverse('projetos_aprovados', args=[turma.id]) + f'#projeto-{projeto.id}')
+
+    fechamento = fechamento_do_caderno(revista)
+    if fechamento:
+        projetos_na_revista = {resumo['projeto_id'] for resumo in fechamento.resumos}
+    else:
+        projetos_na_revista = set(
+            ProjetoRevista.objects.filter(revista=revista).values_list('projeto_id', flat=True)
+        )
 
     projetos = list(projetos)
     for projeto in projetos:
@@ -612,6 +623,7 @@ def projetos_aprovados_view(request, turma_id):
         'revista': revista,
         'total_incluidos': total_incluidos,
         'total_nao_incluidos': len(projetos) - total_incluidos,
+        'caderno_fechado': fechamento is not None,
     })
  
  
@@ -630,12 +642,17 @@ def projeto_leitura_view(request, projeto_id):
 
     # Só consulta: a revista do semestre é criada ao incluir o primeiro resumo
     revista = Revista.objects.filter(semestre=projeto.turma.semestre).first()
-    na_revista = bool(revista) and ProjetoRevista.objects.filter(revista=revista, projeto=projeto).exists()
+    fechamento = fechamento_do_caderno(revista) if revista else None
+    if fechamento:
+        na_revista = any(resumo['projeto_id'] == projeto.pk for resumo in fechamento.resumos)
+    else:
+        na_revista = bool(revista) and ProjetoRevista.objects.filter(revista=revista, projeto=projeto).exists()
 
     return render(request, 'coordenador/projeto_leitura.html', {
         'projeto': projeto,
         'revista': revista,
         'na_revista': na_revista,
+        'caderno_fechado': fechamento is not None,
     })
 
 
@@ -707,7 +724,7 @@ def projetos_do_caderno(revista):
     )
 
 
-def gera_capitulos(revista):
+def gera_capitulos(revista, projetos=None):
     """
     Monta o LaTeX dos capítulos do caderno: um capítulo por turma, uma seção por resumo.
     O texto dos alunos é escapado aqui, porque entra no meio de comandos LaTeX montados
@@ -715,11 +732,14 @@ def gera_capitulos(revista):
     """
     partes = []
 
-    for turma, projetos in groupby(projetos_do_caderno(revista), key=lambda p: p.turma):
+    if projetos is None:
+        projetos = projetos_do_caderno(revista)
+
+    for turma, resumos_turma in groupby(projetos, key=lambda p: p.turma):
 
         partes.append(fr"\chapter{{{escapa_latex(turma.disciplina)}}}" + "\n\n")
 
-        for projeto in projetos:
+        for projeto in resumos_turma:
 
             programas_vinculados = ", ".join([p.nome for p in projeto.programa.all()])
 
@@ -746,20 +766,17 @@ def gera_capitulos(revista):
 
     return LatexPronto("".join(partes))
 
-@login_required
-def gera_revista_view(request, revista_id):
-    if request.user.tipo_usuario != 3:
-        return HttpResponseForbidden()
+def fechamento_do_caderno(revista):
+    return FechamentoRevista.objects.defer('pdf').filter(revista=revista).first()
 
-    revista = get_object_or_404(Revista.objects.select_related('semestre__coordenador'), pk=revista_id)
-    data_formatada = revista.data_criacao.strftime('%Y')
 
+def compila_caderno(revista, pasta_temporaria, projetos=None):
     # Conteúdo salvo na tela "Caderno de Resumos"; em branco usa o padrão.
     # Texto puro: o to_tex escapa cada campo do jeito certo (linhas, parágrafos...)
     dados = {
         'document_type': 'revista',
         'titulo_revista': revista.titulo,
-        'data': data_formatada,
+        'data': revista.data_criacao.strftime('%Y'),
         'introducao': revista.introducao or revista.introducao_padrao(),
         'coordenador_geral': revista.coordenador_geral or revista.coordenador_geral_padrao(),
         'coordenador_editorial': revista.coordenador_editorial,
@@ -767,12 +784,27 @@ def gera_revista_view(request, revista_id):
         'revisao': revista.revisao,
         'diagramacao': revista.diagramacao,
         'organizadores': revista.organizadores,
-        'capitulos': gera_capitulos(revista),
+        'capitulos': gera_capitulos(revista, projetos),
     }
+    return to_pdf(dados, pasta_temporaria)
+
+
+@login_required
+def gera_revista_view(request, revista_id):
+    if request.user.tipo_usuario != 3:
+        return HttpResponseForbidden()
+
+    revista = get_object_or_404(Revista.objects.select_related('semestre__coordenador'), pk=revista_id)
+    pdf_final = FechamentoRevista.objects.filter(revista=revista).values_list('pdf', flat=True).first()
+    if pdf_final is not None:
+        return FileResponse(
+            BytesIO(pdf_final), as_attachment=True, filename=f'caderno_{revista.pk}.pdf',
+            content_type='application/pdf',
+        )
 
     temporary_directory = tempfile.TemporaryDirectory()
     try:
-        pdf_gerado = to_pdf(dados, temporary_directory.name)
+        pdf_gerado = compila_caderno(revista, temporary_directory.name)
 
         if os.path.exists(pdf_gerado):
             response = TemporaryFileResponse(
@@ -795,13 +827,71 @@ def gera_revista_view(request, revista_id):
 
 
 @login_required
+@require_POST
+@transaction.atomic
+def fechar_revista_view(request, revista_id):
+    if request.user.tipo_usuario != 3:
+        return HttpResponseForbidden()
+
+    revistas = Revista.objects.select_related('semestre__coordenador').select_for_update(of=('self',))
+    revista = get_object_or_404(revistas, pk=revista_id)
+    if FechamentoRevista.objects.filter(revista=revista).exists():
+        messages.info(request, 'Este caderno já está fechado.')
+        return redirect('caderno', revista_id=revista.pk)
+
+    projetos = list(projetos_do_caderno(revista))
+    if not projetos:
+        messages.error(request, 'Inclua pelo menos um resumo aprovado para fechar o caderno.')
+        return redirect('caderno', revista_id=revista.pk)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='caderno-final-') as pasta:
+            caminho_pdf = compila_caderno(revista, pasta, projetos)
+            with open(caminho_pdf, 'rb') as arquivo:
+                pdf = arquivo.read()
+            if not pdf.startswith(b'%PDF-'):
+                raise RuntimeError('O arquivo gerado não é um PDF.')
+    except (OSError, RuntimeError):
+        messages.error(request, 'Não foi possível gerar o PDF final. O caderno está aberto para nova tentativa.')
+        return redirect('caderno', revista_id=revista.pk)
+
+    FechamentoRevista.objects.create(
+        revista=revista,
+        fechado_por=request.user,
+        nome_responsavel=request.user.get_full_name() or request.user.username,
+        titulo=revista.titulo,
+        resumos=[
+            {
+                'projeto_id': projeto.pk,
+                'titulo': projeto.titulo_projeto,
+                'autores': projeto.nome_autores,
+                'turma': projeto.turma.nome_turma,
+                'disciplina': projeto.turma.disciplina,
+            }
+            for projeto in projetos
+        ],
+        pdf=pdf,
+    )
+    messages.success(request, 'Caderno fechado. O PDF final está disponível para download.')
+    return redirect('caderno', revista_id=revista.pk)
+
+
+@login_required
+@transaction.atomic
 def caderno_view(request, revista_id):
     if request.user.tipo_usuario != 3:
         return HttpResponseForbidden()
 
-    revista = get_object_or_404(Revista.objects.select_related('semestre__coordenador'), pk=revista_id)
+    revistas = Revista.objects.select_related('semestre__coordenador')
+    if request.method == 'POST':
+        revistas = revistas.select_for_update(of=('self',))
+    revista = get_object_or_404(revistas, pk=revista_id)
+    fechamento = fechamento_do_caderno(revista)
 
     if request.method == 'POST':
+        if fechamento:
+            messages.error(request, 'O caderno fechado está disponível para consulta e download.')
+            return redirect('caderno', revista_id=revista.pk)
         form = RevistaForm(request.POST, instance=revista)
         if form.is_valid():
             form.save()
@@ -811,12 +901,15 @@ def caderno_view(request, revista_id):
         form = RevistaForm(instance=revista)
 
     # Mesma lista e ordem do PDF; o template agrupa por turma
-    projetos = projetos_do_caderno(revista)
+    projetos = list(projetos_do_caderno(revista))
 
     return render(request, 'coordenador/caderno.html', {
         'revista': revista,
         'form': form,
         'projetos': projetos,
+        'fechamento': fechamento,
+        'caderno_fechado': fechamento is not None,
+        'pode_fechar': fechamento is None and bool(projetos),
     })
 
 
