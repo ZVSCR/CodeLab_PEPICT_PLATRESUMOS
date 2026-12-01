@@ -15,6 +15,7 @@ from .models import Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissa
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Max, Prefetch, Q
 from django.urls import reverse
+from django.utils import timezone
 from urllib.parse import urlencode
 
 User = get_user_model()
@@ -256,38 +257,36 @@ def relatorio_view(request, inscricao_id):
         projeto.programa.add(prog1)
 
     if request.method == 'POST':
-  
-        if projeto.status_projeto not in [0, 3]:
-            messages.error(request, "Este relatório não pode ser editado pois já foi submetido.")
-            return redirect('relatorio_projeto', inscricao_id=inscricao.id)
-
-        # Os dois botões enviam o mesmo formulário: acao=rascunho ou acao=enviar
-        enviar = request.POST.get('acao') == 'enviar'
-
-        # Primeiro salva o que está na tela, mesmo incompleto (nada digitado se perde)
-        form = ProjetoForm(request.POST, instance=projeto, rascunho=True)
-
-        if form.is_valid():
-            form.save()
-
-            if not enviar:
-                messages.success(request, "Dados do relatório salvos com sucesso!")
+        with transaction.atomic():
+            projeto = Projeto.objects.select_for_update().get(pk=projeto.pk)
+            if projeto.status_projeto not in [0, 3]:
+                messages.error(request, "Este relatório não pode ser editado pois já foi submetido.")
                 return redirect('relatorio_projeto', inscricao_id=inscricao.id)
 
-            # Envio: os mesmos dados, agora exigindo todos os campos e de 1 a 3 ODS
-            form = ProjetoForm(request.POST, instance=projeto)
+            # Salva mesmo incompleto antes de validar os requisitos para envio.
+            form = ProjetoForm(request.POST, instance=projeto, rascunho=True)
             if form.is_valid():
-                envia_para_analise(projeto)
-                messages.success(request, "Projeto submetido com sucesso!")
-                return redirect('dashboard_aluno')
+                form.save()
+                if request.POST.get('acao') != 'enviar':
+                    messages.success(request, "Dados do relatório salvos com sucesso!")
+                    return redirect('relatorio_projeto', inscricao_id=inscricao.id)
 
-            messages.error(request, "Rascunho salvo, mas o resumo ainda não pode ser enviado. Preencha os campos indicados.")
-        else:
-            messages.error(request, "Erro ao salvar. Verifique os campos (ODS: no máximo 3).")
+                form = ProjetoForm(request.POST, instance=projeto)
+                if form.is_valid():
+                    envia_para_analise(projeto)
+                    messages.success(request, "Projeto submetido com sucesso!")
+                    return redirect('dashboard_aluno')
+
+                messages.error(
+                    request,
+                    "Rascunho salvo, mas o resumo ainda não pode ser enviado. Preencha os campos indicados.",
+                )
+            else:
+                messages.error(request, "Erro ao salvar. Verifique os campos (ODS: no máximo 3).")
     else:
         form = ProjetoForm(instance=projeto)
 
-    submissao = projeto.submissoes.order_by('-data_submissao').first()
+    submissao = projeto.submissoes.first()
  
     return render(request, "aluno/relatorio.html", {
         "projeto": projeto,
@@ -305,22 +304,34 @@ def relatorio_view(request, inscricao_id):
 
 
 def envia_para_analise(projeto):
-    """Muda o status para "Em análise" e registra a submissão para o professor."""
-    with transaction.atomic():
-        projeto.status_projeto = 1
-        projeto.save()
-        Submissao.objects.create(projeto=projeto, resultado_submissao=0)
+    """Registra a versão enviada com o projeto bloqueado pela transação do chamador."""
+    conteudo_enviado = {
+        'titulo_projeto': projeto.titulo_projeto,
+        'nome_autores': projeto.nome_autores,
+        'objetivos_trabalho': projeto.objetivos_trabalho,
+        'metodologia_projeto': projeto.metodologia_projeto,
+        'resultados_projeto': projeto.resultados_projeto,
+        'justificativa_ods': projeto.justificativa_ods,
+        'reflexao_projeto': projeto.reflexao_projeto,
+        'referencia_projeto': projeto.referencia_projeto,
+        'programas': list(projeto.programa.order_by('nome', 'pk').values_list('nome', flat=True)),
+        'ods': [str(ods) for ods in projeto.ods.order_by('numero', 'pk')],
+    }
+    Submissao.objects.create(projeto=projeto, conteudo_enviado=conteudo_enviado)
+    projeto.status_projeto = 1
+    projeto.save(update_fields=['status_projeto'])
 
 
 # A tela de edição envia pelo relatorio_view (acao=enviar). Esta rota continua
 # para envios diretos, mas só aceita POST e valida o que já está salvo.
 @login_required
 @require_POST
+@transaction.atomic
 def submissao_view(request, projeto_id):
     if request.user.tipo_usuario != 1:
         return HttpResponseForbidden()
     
-    projeto = get_object_or_404(Projeto, id=projeto_id, aluno=request.user)
+    projeto = get_object_or_404(Projeto.objects.select_for_update(), id=projeto_id, aluno=request.user)
 
     if projeto.status_projeto not in [0, 3]:
         messages.error(request, "Este projeto não pode ser submetido no momento.")
@@ -368,17 +379,17 @@ def painel_turma_view(request, turma_id):
     })
 
 @login_required
+@transaction.atomic
 def projeto_analise_view(request, projeto_id):
     if request.user.tipo_usuario != 2:
         return HttpResponseForbidden()
  
-    projeto = get_object_or_404(
-        Projeto,
-        id=projeto_id,
-        turma__responsavel=request.user
-    )
+    projetos = Projeto.objects.select_related('aluno', 'turma__responsavel')
+    if request.method == 'POST':
+        projetos = projetos.select_for_update(of=('self',))
+    projeto = get_object_or_404(projetos, id=projeto_id, turma__responsavel=request.user)
  
-    submissao = projeto.submissoes.order_by('-data_submissao').first()
+    submissao = projeto.submissoes.first()
  
     if not submissao:
         messages.error(request, "Este projeto não possui submissões.")
@@ -387,6 +398,10 @@ def projeto_analise_view(request, projeto_id):
     ja_avaliado = submissao.resultado_submissao != 0
  
     if request.method == 'POST':
+        if request.POST.get('submissao_id') != str(submissao.pk):
+            messages.error(request, "Confira a submissão mais recente antes de registrar o parecer.")
+            return redirect('projeto_analise', projeto_id=projeto.id)
+
         if ja_avaliado:
             messages.error(request, "Esta submissão já foi avaliada e não pode ser alterada.")
             return redirect('projeto_analise', projeto_id=projeto.id)
@@ -400,10 +415,11 @@ def projeto_analise_view(request, projeto_id):
  
         submissao.feedback = feedback
         submissao.resultado_submissao = int(decisao)
-        submissao.save()
+        submissao.data_avaliacao = timezone.now()
+        submissao.save(update_fields=['feedback', 'resultado_submissao', 'data_avaliacao'])
  
         projeto.status_projeto = 2 if decisao == '1' else 3
-        projeto.save()
+        projeto.save(update_fields=['status_projeto'])
  
         messages.success(request, "Avaliação registrada com sucesso.")
         return redirect('painel_turma', turma_id=projeto.turma.id)

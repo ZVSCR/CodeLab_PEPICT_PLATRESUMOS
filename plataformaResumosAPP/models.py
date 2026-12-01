@@ -225,6 +225,12 @@ class Submissao(models.Model):
         auto_now_add=True
     )
 
+    conteudo_enviado = models.JSONField(null=True, blank=True, editable=False)
+    data_avaliacao = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        ordering = ('-data_submissao', '-pk')
+
     def __str__(self):
         return f'Submissão #{self.id}'
 

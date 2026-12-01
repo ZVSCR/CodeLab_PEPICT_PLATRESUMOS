@@ -145,11 +145,11 @@ class RascunhoEEnvioTest(TestCase):
 
     def setUp(self):
         coordenador = Usuario.objects.create_user('coord', password='x', tipo_usuario=3)
-        professor = Usuario.objects.create_user('prof', password='x', tipo_usuario=2)
+        self.professor = Usuario.objects.create_user('prof', password='x', tipo_usuario=2)
         self.aluno = Usuario.objects.create_user('aluno', password='x', tipo_usuario=1)
         semestre = Semestre.objects.create(ano=2026, semestre=2, coordenador=coordenador)
         self.turma = Turma.objects.create(
-            responsavel=professor, semestre=semestre, nome_turma='T1',
+            responsavel=self.professor, semestre=semestre, nome_turma='T1',
             codigo_acesso='ABC123', disciplina='Disciplina', curso='Curso',
         )
         inscricao = Inscricao.objects.create(aluno=self.aluno, turma=self.turma)
@@ -239,9 +239,73 @@ class RascunhoEEnvioTest(TestCase):
         self.assertRedirects(resposta, reverse('dashboard_aluno'), fetch_redirect_response=False)
         self.projeto.refresh_from_db()
         self.assertEqual(self.projeto.status_projeto, 1)
+        self.assertEqual(self.projeto.submissoes.get().conteudo_enviado['titulo_projeto'], 'Titulo')
 
     def test_rota_de_submissao_so_aceita_post(self):
         self.assertEqual(self.client.get(reverse('submissao_projeto', args=[self.projeto.id])).status_code, 405)
+
+    def test_reenvio_preserva_texto_classificacoes_e_parecer_do_envio_anterior(self):
+        programa = self.projeto.programa.get()
+        ods = ODS.objects.get(numero=4)
+        self.client.post(self.url, self._completo(
+            titulo_projeto='Primeira versão', referencia_projeto='Referência original', acao='enviar',
+        ))
+        primeiro = self.projeto.submissoes.get()
+
+        self.client.force_login(self.professor)
+        resposta = self.client.post(reverse('projeto_analise', args=[self.projeto.pk]), {
+            'submissao_id': primeiro.pk, 'decisao': '2', 'feedback': 'Detalhe a metodologia.',
+        })
+        self.assertRedirects(resposta, reverse('painel_turma', args=[self.turma.pk]))
+        programa.nome = 'Programa renomeado'
+        programa.save(update_fields=['nome'])
+        ods.nome = 'ODS renomeado'
+        ods.save(update_fields=['nome'])
+
+        self.client.force_login(self.aluno)
+        self.client.post(self.url, self._completo(titulo_projeto='Segunda versão', acao='enviar'))
+        segundo, primeiro = self.projeto.submissoes.all()
+        self.assertEqual(primeiro.conteudo_enviado['titulo_projeto'], 'Primeira versão')
+        self.assertEqual(primeiro.conteudo_enviado['referencia_projeto'], 'Referência original')
+        self.assertEqual(primeiro.conteudo_enviado['programas'], ['Educação e Sustentabilidade'])
+        self.assertEqual(primeiro.conteudo_enviado['ods'], ['ODS 4 - Objetivo de Desenvolvimento Sustentável 4'])
+        self.assertEqual(primeiro.resultado_submissao, 2)
+        self.assertEqual(primeiro.feedback, 'Detalhe a metodologia.')
+        self.assertGreaterEqual(primeiro.data_avaliacao, primeiro.data_submissao)
+        self.assertEqual(segundo.conteudo_enviado['titulo_projeto'], 'Segunda versão')
+        self.assertEqual(segundo.conteudo_enviado['programas'], ['Programa renomeado'])
+        self.assertEqual(segundo.resultado_submissao, 0)
+        self.assertIsNone(segundo.data_avaliacao)
+
+    def test_postagens_repetidas_nao_criam_ou_alteram_o_envio_em_analise(self):
+        self.client.post(self.url, self._completo(acao='enviar'))
+        self.client.post(self.url, self._completo(titulo_projeto='Outra versão', acao='enviar'))
+        self.client.post(reverse('submissao_projeto', args=[self.projeto.pk]))
+
+        submissao = self.projeto.submissoes.get()
+        self.projeto.refresh_from_db()
+        self.assertEqual(submissao.conteudo_enviado['titulo_projeto'], 'Titulo')
+        self.assertEqual(self.projeto.titulo_projeto, 'Titulo')
+
+    def test_parecer_enviado_de_uma_tela_antiga_nao_avalia_o_reenvio(self):
+        primeira = Submissao.objects.create(projeto=self.projeto, resultado_submissao=2, feedback='Primeiro parecer')
+        self.projeto.status_projeto = 3
+        self.projeto.save(update_fields=['status_projeto'])
+        self.client.post(self.url, self._completo(acao='enviar'))
+        segunda = self.projeto.submissoes.first()
+
+        self.client.force_login(self.professor)
+        url = reverse('projeto_analise', args=[self.projeto.pk])
+        self.assertContains(self.client.get(url), f'name="submissao_id" value="{segunda.pk}"')
+        resposta = self.client.post(url, {
+            'submissao_id': primeira.pk, 'decisao': '1', 'feedback': 'Parecer da tela antiga',
+        }, follow=True)
+        self.assertContains(resposta, 'Confira a submissão mais recente antes de registrar o parecer.')
+        segunda.refresh_from_db()
+        primeira.refresh_from_db()
+        self.assertEqual(segunda.resultado_submissao, 0)
+        self.assertIsNone(segunda.data_avaliacao)
+        self.assertEqual(primeira.feedback, 'Primeiro parecer')
 
 
 class PdfResumoCoordenadorTest(TestCase):

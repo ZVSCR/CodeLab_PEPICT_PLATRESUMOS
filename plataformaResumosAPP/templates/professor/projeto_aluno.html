@@ -84,6 +84,7 @@
 
             <form method="post">
                 {% csrf_token %}
+                <input type="hidden" name="submissao_id" value="{{ submissao.pk }}">
                 <label for="feedback" class="rs-campo__rotulo">Feedback / Parecer</label>
                 <p id="ajuda-feedback" class="rs-campo__ajuda">O parecer será apresentado ao aluno junto com o resultado da avaliação.</p>
                 <textarea name="feedback" id="feedback" rows="3" class="form-control analise__feedback"
