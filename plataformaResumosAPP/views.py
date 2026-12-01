@@ -375,19 +375,6 @@ def painel_turma_view(request, turma_id):
     if request.user.tipo_usuario != 2:
         return HttpResponseForbidden()
 
-    #busca turmas do professor conectado
-    turma = get_object_or_404(
-        Turma.objects.select_related('semestre', 'responsavel'),
-        id=turma_id,
-        responsavel=request.user
-    )
-
-@login_required
-@require_http_methods(['GET', 'HEAD', 'POST'])
-def painel_turma_view(request, turma_id):
-    if request.user.tipo_usuario != 2:
-        return HttpResponseForbidden()
-
     turma = get_object_or_404(
         Turma.objects.select_related('semestre', 'responsavel'),
         id=turma_id,
@@ -455,7 +442,6 @@ def painel_turma_view(request, turma_id):
         'stat_inscritos': inscricoes.count(),
         'stat_sem_envio': len(inscricoes_sem_envio),
         **totais,
-    })
     })
 
 @login_required
