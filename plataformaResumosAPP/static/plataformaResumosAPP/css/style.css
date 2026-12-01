@@ -4,8 +4,7 @@
 
 :root {
   --cor-header: #009951;               /* cor do header (só ele fica verde) */
-  --cor-header-forte: #111111;         /* textos em destaque sobre o verde */
-  --cor-header-suave: #ffffff;         /* textos secundários sobre o verde */
+  --cor-header-texto: #ffffff;         /* textos do cabeçalho */
   --cor-institucional: #ffffff;        /* cor do footer */
   --cor-institucional-texto: #000000;  /* cor do texto do footer */
 }
@@ -32,7 +31,7 @@ body {
 /* HEADER (cabeçalho das telas pós-login) ------------------------------*/
 .app-header {
   background-color: var(--cor-header);
-  color: var(--cor-header-suave);
+  color: var(--cor-header-texto);
 }
 
 /* Grade de 3 colunas: as laterais dividem o espaço igualmente,
@@ -76,12 +75,10 @@ body {
 .app-header__username {
   font-weight: 700;
   font-size: 0.95rem;
-  color: var(--cor-header-forte);
 }
 .app-header__desc,
 .app-header__papel {
   font-size: 0.82rem;
-  color: var(--cor-header-suave);
 }
 
 /* Meio: logo da UNIFESP */
@@ -93,6 +90,7 @@ body {
   height: 52px;
   width: auto;
   display: block;
+  filter: brightness(0) invert(1);
 }
 
 /* Direita: nome da página | divisor | avatar + usuário */
@@ -105,7 +103,6 @@ body {
 }
 .app-header__page {
   font-size: 0.9rem;
-  color: var(--cor-header-suave);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;   /* nomes longos (ex.: título de projeto) viram "…" */
@@ -134,13 +131,13 @@ body {
   align-items: center;
   justify-content: center;
 }
-.app-header__logout {
-  color: var(--cor-header-suave);
+.app-header .app-header__logout {
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .app-header__logout:hover {
-  color: var(--cor-header-forte);
+  text-decoration-thickness: 2px;
 }
 .app-header a:focus-visible {
   outline: 2px solid #ffffff;
