@@ -201,6 +201,11 @@ class FilaAvaliacaoTest(TestCase):
         self.assertEqual(resposta.context['stat_submetidos'], 5)
         self.assertEqual(resposta.context['stat_em_analise'], 3)
         self.assertEqual(resposta.context['stat_aprovados'], 1)
+        self.assertContains(resposta, 'method="get"')
+        self.assertContains(resposta, '<option value="em_analise" selected>')
+        self.assertContains(resposta, '3 resultados nesta fila')
+        self.assertContains(resposta, 'Mais antigos primeiro')
+        self.assertContains(resposta, reverse('projeto_analise', args=[self.antigo.pk]))
 
     def test_demais_filtros_incluem_somente_enviados_e_ordem_decrescente(self):
         for situacao, esperado in (
@@ -211,6 +216,8 @@ class FilaAvaliacaoTest(TestCase):
             with self.subTest(situacao=situacao):
                 resposta = self.client.get(self.url, {'situacao': situacao})
                 self.assertEqual(list(resposta.context['projetos']), esperado)
+                self.assertContains(resposta, f'<option value="{situacao}" selected>')
+                self.assertContains(resposta, 'Mais recentes primeiro')
 
     def test_busca_por_nome_completo_usuario_e_titulo_combina_com_situacao(self):
         for filtros, esperado in (
@@ -224,12 +231,15 @@ class FilaAvaliacaoTest(TestCase):
                 self.assertEqual(list(resposta.context['projetos']), esperado)
                 self.assertEqual(resposta.context['q'], filtros['q'].strip())
                 self.assertEqual(resposta.context['stat_submetidos'], 5)
+                self.assertContains(resposta, f'value="{filtros["q"].strip()}"')
 
     def test_busca_sem_resultados_preserva_totais_da_turma(self):
         resposta = self.client.get(self.url, {'q': 'Sem correspondência'})
         self.assertEqual(list(resposta.context['projetos']), [])
         self.assertEqual(resposta.context['pagina_projetos'].paginator.count, 0)
         self.assertEqual(resposta.context['stat_submetidos'], 5)
+        self.assertContains(resposta, '0 resultados nesta fila')
+        self.assertContains(resposta, 'Nenhum resumo encontrado nesta fila.')
 
     def test_parametros_invalidos_usam_fila_padrao_e_primeira_pagina(self):
         resposta = self.client.get(self.url, {'situacao': 'invalida', 'pagina': 'abc'})
@@ -243,12 +253,18 @@ class FilaAvaliacaoTest(TestCase):
             for indice in range(21)
         ]
         filtros = {'q': 'projeto paginado', 'situacao': 'em_analise'}
-        primeira = self.client.get(self.url, filtros).context
+        primeira_resposta = self.client.get(self.url, filtros)
+        primeira = primeira_resposta.context
         segunda = self.client.get(self.url, {**filtros, 'pagina': '2'}).context
         self.assertEqual(primeira['pagina_projetos'].paginator.count, 21)
         self.assertEqual(list(primeira['projetos']), projetos[:20])
         self.assertEqual(list(segunda['projetos']), projetos[20:])
         self.assertEqual(segunda['stat_submetidos'], 26)
+        self.assertContains(
+            primeira_resposta,
+            'situacao=em_analise&amp;q=projeto%20paginado&amp;pagina=2',
+        )
+        self.assertNotContains(primeira_resposta, 'name="pagina"')
 
     def test_outro_professor_e_aluno_nao_consultam_fila_da_turma(self):
         self.client.force_login(self.outro_professor)
@@ -298,6 +314,7 @@ class PrazoTurmaTest(TestCase):
         )
         self.turma.refresh_from_db()
         self.assertEqual(self.turma.prazo_entrega, date(2026, 10, 20))
+        self.assertContains(resposta, 'Informe uma data de entrega válida.')
 
     def test_so_professor_responsavel_pode_alterar_prazo(self):
         for usuario, codigo in ((self.aluno, 403), (self.outro_professor, 404)):
@@ -330,38 +347,70 @@ class PrazoTurmaTest(TestCase):
         self.client.force_login(self.professor)
 
         with patch('plataformaResumosAPP.views.data_local_pepict', return_value=date(2026, 10, 21)):
-            contexto = self.client.get(self.url).context
+            resposta = self.client.get(self.url)
+            contexto = resposta.context
 
         self.assertTrue(contexto['prazo_vencido'])
         self.assertEqual(contexto['stat_inscritos'], 3)
         self.assertEqual(contexto['stat_submetidos'], 1)
         self.assertEqual(contexto['stat_sem_envio'], 2)
         self.assertCountEqual(contexto['inscricoes_sem_envio'], [self.inscricao, inscricao_rascunho])
+        self.assertContains(resposta, '20/10/2026')
+        self.assertContains(resposta, 'Alunos inscritos')
+        self.assertContains(resposta, 'Envios pendentes')
+        self.assertContains(resposta, 'rascunho-prazo')
+        self.assertContains(resposta, 'Envio pendente')
+        self.assertContains(resposta, 'name="prazo_entrega"')
+        self.assertContains(resposta, 'type="date"')
+        self.assertContains(resposta, 'value="2026-10-20"')
+        self.assertContains(resposta, 'csrfmiddlewaretoken')
+        self.assertContains(resposta, f'action="{self.url}"')
 
     def test_dashboard_aluno_expoe_data_vencimento_e_envio(self):
         prazo = date(2026, 10, 20)
         self.client.force_login(self.aluno)
         url = reverse('dashboard_aluno')
-        inscricao = next(iter(self.client.get(url).context['lista_inscricoes']))
+        resposta = self.client.get(url)
+        inscricao = next(iter(resposta.context['lista_inscricoes']))
         self.assertIsNone(inscricao.turma.prazo_entrega)
         self.assertFalse(inscricao.prazo_vencido)
         self.assertFalse(inscricao.ja_enviou)
+        self.assertContains(resposta, 'Sem prazo definido')
+        self.assertNotContains(resposta, 'Prazo vencido · envio pendente')
 
         Turma.objects.filter(pk=self.turma.pk).update(prazo_entrega=prazo)
         with patch('plataformaResumosAPP.views.data_local_pepict', return_value=prazo):
-            inscricao = next(iter(self.client.get(url).context['lista_inscricoes']))
+            resposta = self.client.get(url)
+            inscricao = next(iter(resposta.context['lista_inscricoes']))
         self.assertEqual(inscricao.turma.prazo_entrega, prazo)
         self.assertFalse(inscricao.prazo_vencido)
         self.assertFalse(inscricao.ja_enviou)
+        self.assertContains(resposta, '20/10/2026')
+        self.assertNotContains(resposta, 'Prazo vencido · envio pendente')
 
         projeto = Projeto.objects.create(
-            turma=self.turma, aluno=self.aluno, titulo_projeto='Entregue', status_projeto=1,
+            turma=self.turma, aluno=self.aluno, titulo_projeto='Rascunho no prazo', status_projeto=0,
         )
+        with patch('plataformaResumosAPP.views.data_local_pepict', return_value=date(2026, 10, 21)):
+            resposta = self.client.get(url)
+            inscricao = next(iter(resposta.context['lista_inscricoes']))
+        self.assertTrue(inscricao.prazo_vencido)
+        self.assertFalse(inscricao.ja_enviou)
+        self.assertContains(resposta, 'Prazo vencido · envio pendente')
+        self.assertContains(resposta, 'Rascunho')
+        self.assertContains(resposta, 'Editar resumo')
+
+        projeto.status_projeto = 1
+        projeto.save(update_fields=['status_projeto'])
         Submissao.objects.create(projeto=projeto)
         with patch('plataformaResumosAPP.views.data_local_pepict', return_value=date(2026, 10, 21)):
-            inscricao = next(iter(self.client.get(url).context['lista_inscricoes']))
+            resposta = self.client.get(url)
+            inscricao = next(iter(resposta.context['lista_inscricoes']))
         self.assertTrue(inscricao.prazo_vencido)
         self.assertTrue(inscricao.ja_enviou)
+        self.assertNotContains(resposta, 'Prazo vencido · envio pendente')
+        self.assertContains(resposta, 'Em análise')
+        self.assertContains(resposta, 'Ver resumo')
 
 
 class DataLocalPepictTest(SimpleTestCase):
@@ -1149,7 +1198,11 @@ class FechamentoCadernoTest(TestCase):
         return str(caminho)
 
     def test_fecha_com_pdf_auditoria_e_lista_na_ordem_da_compilacao(self):
-        self.assertTrue(self.client.get(self.url_caderno).context['pode_fechar'])
+        resposta_aberto = self.client.get(self.url_caderno)
+        self.assertTrue(resposta_aberto.context['pode_fechar'])
+        self.assertContains(resposta_aberto, 'Fechar caderno')
+        self.assertContains(resposta_aberto, 'name="csrfmiddlewaretoken"')
+        self.assertContains(resposta_aberto, 'return confirm(')
         with patch('plataformaResumosAPP.views.to_pdf', side_effect=self.compila_pdf_de_teste) as compila:
             self.assertRedirects(self.client.post(self.url_fechar), self.url_caderno)
         compila.assert_called_once()
@@ -1167,11 +1220,25 @@ class FechamentoCadernoTest(TestCase):
         self.assertIsNotNone(fechamento.fechado_em)
         self.assertEqual([resumo['projeto_id'] for resumo in fechamento.resumos], [self.alfa.pk, self.beta.pk])
 
-        contexto = self.client.get(self.url_caderno).context
+        resposta_fechado = self.client.get(self.url_caderno)
+        contexto = resposta_fechado.context
         self.assertTrue(contexto['caderno_fechado'])
         self.assertFalse(contexto['pode_fechar'])
         self.assertEqual(contexto['fechamento'], fechamento)
         self.assertIn('pdf', contexto['fechamento'].get_deferred_fields())
+        self.assertContains(resposta_fechado, 'Edição fechada')
+        self.assertContains(resposta_fechado, 'Edição do semestre')
+        self.assertContains(resposta_fechado, 'Ana Coordenação')
+        self.assertContains(resposta_fechado, 'Resumo Alfa')
+        self.assertContains(resposta_fechado, 'Autoria registrada')
+        self.assertContains(resposta_fechado, 'Turma A')
+        self.assertContains(resposta_fechado, 'Disciplina A')
+        self.assertContains(resposta_fechado, f'Projeto #{self.alfa.pk}')
+        self.assertContains(resposta_fechado, 'Baixar PDF final')
+        self.assertContains(resposta_fechado, f'href="{self.url_pdf}"')
+        self.assertNotContains(resposta_fechado, 'form-caderno')
+        self.assertNotContains(resposta_fechado, 'Salvar alterações')
+        self.assertNotContains(resposta_fechado, 'Fechar caderno')
 
     def test_download_e_post_repetido_usam_o_mesmo_arquivo_final(self):
         with patch('plataformaResumosAPP.views.to_pdf', side_effect=self.compila_pdf_de_teste):
@@ -1208,12 +1275,22 @@ class FechamentoCadernoTest(TestCase):
             ProjetoRevista.objects.filter(revista=self.revista).values_list('projeto_id', flat=True),
             [self.alfa.pk, self.beta.pk],
         )
-        contexto_selecao = self.client.get(url_selecao).context
+        resposta_selecao = self.client.get(url_selecao)
+        contexto_selecao = resposta_selecao.context
         self.assertTrue(contexto_selecao['caderno_fechado'])
         self.assertEqual(contexto_selecao['total_incluidos'], 2)
-        contexto_leitura = self.client.get(reverse('projeto_leitura', args=[self.alfa.pk])).context
+        self.assertContains(resposta_selecao, 'Incluído na edição fechada')
+        self.assertContains(resposta_selecao, 'Não entrou na edição')
+        self.assertNotContains(resposta_selecao, 'name="incluir"')
+
+        resposta_leitura = self.client.get(reverse('projeto_leitura', args=[self.alfa.pk]))
+        contexto_leitura = resposta_leitura.context
         self.assertTrue(contexto_leitura['caderno_fechado'])
         self.assertTrue(contexto_leitura['na_revista'])
+        self.assertContains(resposta_leitura, 'Incluído na edição fechada')
+        self.assertContains(resposta_leitura, 'Edição fechada')
+        self.assertNotContains(resposta_leitura, 'Retirar do caderno de resumos')
+        self.assertNotContains(resposta_leitura, 'Adicionar ao caderno de resumos')
 
     def test_exige_pelo_menos_um_resumo_aprovado_incluido(self):
         Projeto.objects.filter(pk__in=[self.alfa.pk, self.beta.pk]).update(status_projeto=3)
@@ -1221,6 +1298,7 @@ class FechamentoCadernoTest(TestCase):
             resposta = self.client.post(self.url_fechar, follow=True)
         self.assertContains(resposta, 'Inclua pelo menos um resumo aprovado')
         self.assertFalse(resposta.context['pode_fechar'])
+        self.assertNotContains(resposta, 'Fechar caderno')
         compila.assert_not_called()
         self.assertFalse(FechamentoRevista.objects.exists())
 

@@ -74,9 +74,25 @@
         <ul class="painel-aluno__lista list-unstyled mb-0">
             {% for inscricao in lista_inscricoes %}
                 <li class="turma-row">
-                    <span class="turma-row__nome">{{ inscricao.turma.nome_turma }}</span>
+                    <div>
+                        <span class="turma-row__nome d-block">{{ inscricao.turma.nome_turma }}</span>
+                        <span class="small text-secondary">
+                            Prazo:
+                            {% if inscricao.turma.prazo_entrega %}
+                                {{ inscricao.turma.prazo_entrega|date:"d/m/Y" }}
+                            {% else %}
+                                Sem prazo definido
+                            {% endif %}
+                        </span>
+                    </div>
 
                     <div class="turma-row__direita">
+                        {% if inscricao.prazo_vencido and not inscricao.ja_enviou %}
+                            <span class="status-badge status-badge--analise">
+                                <span class="status-badge__dot" aria-hidden="true"></span>Prazo vencido · envio pendente
+                            </span>
+                        {% endif %}
+
                         {# Indicador de status #}
                         {% if inscricao.projeto_vinculado %}
                             {% with status=inscricao.projeto_vinculado.get_status_projeto_display %}

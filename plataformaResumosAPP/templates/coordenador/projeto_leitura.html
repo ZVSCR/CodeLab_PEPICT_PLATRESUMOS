@@ -29,9 +29,9 @@
 
                 <div>
                     {% if na_revista %}
-                        <span class="status-badge status-badge--aprovado"><span class="status-badge__dot" aria-hidden="true"></span>Incluído no caderno</span>
+                        <span class="status-badge status-badge--aprovado"><span class="status-badge__dot" aria-hidden="true"></span>{% if caderno_fechado %}Incluído na edição fechada{% else %}Incluído no caderno{% endif %}</span>
                     {% else %}
-                        <span class="status-badge status-badge--nao-iniciado"><span class="status-badge__dot" aria-hidden="true"></span>Fora do caderno</span>
+                        <span class="status-badge status-badge--nao-iniciado"><span class="status-badge__dot" aria-hidden="true"></span>{% if caderno_fechado %}Não entrou na edição{% else %}Fora do caderno{% endif %}</span>
                     {% endif %}
                 </div>
 
@@ -59,23 +59,30 @@
                     </div>
                 {% endif %}
 
-                {# Mesmo envio do interruptor do Banco de Resumos Aprovados; "voltar" traz de volta para esta tela #}
-                <form action="{% url 'projetos_aprovados' projeto.turma.id %}" method="post" class="d-grid gap-2">
-                    {% csrf_token %}
-                    <input type="hidden" name="projeto_id" value="{{ projeto.id }}">
-                    <input type="hidden" name="voltar" value="leitura">
-                    {% if na_revista %}
-                        <button type="submit" class="btn btn-outline-danger btn-sm">Retirar do caderno de resumos</button>
-                    {% else %}
-                        <input type="hidden" name="incluir" value="1">
-                        <button type="submit" class="btn btn-dark btn-sm">Adicionar ao caderno de resumos</button>
-                    {% endif %}
-                </form>
+                {% if caderno_fechado %}
+                    <div class="rs-dica mt-0">
+                        <p class="rs-aviso__titulo">Edição fechada</p>
+                        <p class="mb-0">A seleção arquivada é somente para consulta e não pode mais ser alterada.</p>
+                    </div>
+                {% else %}
+                    {# Mesmo envio do interruptor do Banco de Resumos Aprovados; "voltar" traz de volta para esta tela #}
+                    <form action="{% url 'projetos_aprovados' projeto.turma.id %}" method="post" class="d-grid gap-2">
+                        {% csrf_token %}
+                        <input type="hidden" name="projeto_id" value="{{ projeto.id }}">
+                        <input type="hidden" name="voltar" value="leitura">
+                        {% if na_revista %}
+                            <button type="submit" class="btn btn-outline-danger btn-sm">Retirar do caderno de resumos</button>
+                        {% else %}
+                            <input type="hidden" name="incluir" value="1">
+                            <button type="submit" class="btn btn-dark btn-sm">Adicionar ao caderno de resumos</button>
+                        {% endif %}
+                    </form>
+                {% endif %}
 
                 <div class="d-grid gap-2 analise__pdf">
                     <a href="{% url 'pdf_resumo' projeto.id %}" class="btn btn-light border btn-sm">Baixar PDF do Resumo</a>
                     {% if revista %}
-                        <a href="{% url 'caderno' revista.id %}" class="btn btn-light border btn-sm">Ver Caderno</a>
+                        <a href="{% url 'caderno' revista.id %}" class="btn btn-light border btn-sm">{% if caderno_fechado %}Ver Edição Fechada{% else %}Ver Caderno{% endif %}</a>
                     {% endif %}
                 </div>
 

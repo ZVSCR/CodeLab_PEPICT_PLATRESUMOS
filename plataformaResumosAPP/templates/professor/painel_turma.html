@@ -31,6 +31,86 @@
         </div>
     </div>
 
+    <section class="coord-card p-3 p-md-4" aria-labelledby="titulo-prazo">
+        <div class="d-flex flex-column flex-md-row justify-content-between gap-3">
+            <div>
+                <h2 id="titulo-prazo" class="painel-coord__cadernos-titulo">Prazo de entrega</h2>
+                <p class="mb-1">
+                    Prazo atual:
+                    <strong>{% if turma.prazo_entrega %}{{ turma.prazo_entrega|date:"d/m/Y" }}{% else %}Sem prazo definido{% endif %}</strong>
+                </p>
+                <p class="small text-secondary mb-0">Deixe o campo vazio para remover o prazo.</p>
+            </div>
+            <form method="post" action="{% url 'painel_turma' turma.pk %}" class="w-100" style="max-width: 32rem;">
+                {% csrf_token %}
+                <label for="{{ prazo_form.prazo_entrega.id_for_label }}" class="form-label">
+                    {{ prazo_form.prazo_entrega.label }}
+                </label>
+                {{ prazo_form.prazo_entrega }}
+                {% if prazo_form.prazo_entrega.errors %}
+                    <div class="invalid-feedback d-block" role="alert">
+                        {{ prazo_form.prazo_entrega.errors }}
+                    </div>
+                {% endif %}
+                <button type="submit" class="btn btn-dark mt-3">Salvar prazo</button>
+            </form>
+        </div>
+    </section>
+
+    <section class="painel-coord__stats" aria-label="Inscrições e envios pendentes">
+        <div class="row row-cols-1 row-cols-md-2 g-3">
+            <div class="col">
+                <div class="stat-card">
+                    <span class="stat-card__icone" aria-hidden="true">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                    </span>
+                    <span class="stat-card__texto">
+                        <span class="stat-card__rotulo">Alunos inscritos</span>
+                        <span class="stat-card__linha">
+                            <span class="stat-card__valor">{{ stat_inscritos }}</span>
+                            <span class="stat-card__qualificador">nesta turma</span>
+                        </span>
+                    </span>
+                </div>
+            </div>
+            <div class="col">
+                <div class="stat-card">
+                    <span class="stat-card__icone" aria-hidden="true">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                    </span>
+                    <span class="stat-card__texto">
+                        <span class="stat-card__rotulo">Envios pendentes</span>
+                        <span class="stat-card__linha">
+                            <span class="stat-card__valor">{{ stat_sem_envio }}</span>
+                            <span class="stat-card__qualificador">inclui rascunhos</span>
+                        </span>
+                    </span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="coord-card" aria-labelledby="titulo-pendencias">
+        <div class="painel-coord__cadernos-topo">
+            <div>
+                <h2 id="titulo-pendencias" class="painel-coord__cadernos-titulo">Alunos com envio pendente</h2>
+                <p class="painel-coord__cadernos-sub">Rascunhos também permanecem pendentes até o primeiro envio.</p>
+            </div>
+        </div>
+        <ul class="list-unstyled mb-0">
+            {% for inscricao in inscricoes_sem_envio %}
+                <li class="turma-item">
+                    <span class="turma-row__nome">{{ inscricao.aluno.get_full_name|default:inscricao.aluno.username }}</span>
+                    <span class="status-badge status-badge--nao-iniciado">
+                        <span class="status-badge__dot" aria-hidden="true"></span>Envio pendente
+                    </span>
+                </li>
+            {% empty %}
+                <li class="turma-item turma-item--vazia">Todos os alunos inscritos já enviaram um resumo.</li>
+            {% endfor %}
+        </ul>
+    </section>
+
     {# (C) Cards de estatística — reaproveita o .stat-card do Painel do Aluno #}
     <section class="painel-coord__stats" aria-label="Resumo da turma">
         <div class="row row-cols-1 row-cols-md-3 g-3">
@@ -87,11 +167,33 @@
             <div>
                 <h2 id="titulo-resumos" class="painel-coord__cadernos-titulo">Resumos Submetidos</h2>
                 <p class="painel-coord__cadernos-sub">
-                    {{ stat_submetidos }} projeto{{ stat_submetidos|pluralize }} · semestre {{ turma.semestre.ano }}.{{ turma.semestre.semestre }}
+                    {{ pagina_projetos.paginator.count }} resultado{{ pagina_projetos.paginator.count|pluralize }} nesta fila · semestre {{ turma.semestre.ano }}.{{ turma.semestre.semestre }}
                 </p>
             </div>
-            <span class="painel-coord__cadernos-ordem">Mais recentes primeiro</span>
+            <span class="painel-coord__cadernos-ordem">
+                {% if situacao == 'em_analise' %}Mais antigos primeiro{% else %}Mais recentes primeiro{% endif %}
+            </span>
         </div>
+
+        <form method="get" action="{% url 'painel_turma' turma.pk %}" class="row g-2 align-items-end px-3 px-md-4 pb-3">
+            <div class="col-12 col-md-4">
+                <label for="filtro-situacao" class="form-label">Situação</label>
+                <select id="filtro-situacao" name="situacao" class="form-select">
+                    <option value="em_analise" {% if situacao == 'em_analise' %}selected{% endif %}>Em análise</option>
+                    <option value="aprovado" {% if situacao == 'aprovado' %}selected{% endif %}>Aprovado</option>
+                    <option value="rejeitado" {% if situacao == 'rejeitado' %}selected{% endif %}>Rejeitado</option>
+                    <option value="todos" {% if situacao == 'todos' %}selected{% endif %}>Todos</option>
+                </select>
+            </div>
+            <div class="col-12 col-md">
+                <label for="filtro-busca" class="form-label">Buscar aluno ou projeto</label>
+                <input id="filtro-busca" name="q" type="search" class="form-control"
+                       value="{{ q }}" placeholder="Nome, usuário ou título do projeto">
+            </div>
+            <div class="col-12 col-md-auto">
+                <button type="submit" class="btn btn-dark w-100">Aplicar filtros</button>
+            </div>
+        </form>
 
         <div class="table-responsive">
             {# tabela-empilhada: no celular cada linha vira um card (ver style.css) #}
@@ -136,11 +238,37 @@
                         </tr>
                     {% empty %}
                         <tr>
-                            <td colspan="4" class="text-center text-secondary py-4 tabela-empilhada__vazia">Nenhum resumo submetido nesta turma ainda.</td>
+                            <td colspan="4" class="text-center text-secondary py-4 tabela-empilhada__vazia">Nenhum resumo encontrado nesta fila.</td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+
+        {% if pagina_projetos.paginator.num_pages > 1 %}
+            <nav class="px-3 py-3" aria-label="Paginação dos resumos">
+                <ul class="pagination justify-content-center mb-0">
+                    {% if pagina_projetos.has_previous %}
+                        <li class="page-item">
+                            <a class="page-link" href="?situacao={{ situacao|urlencode }}&amp;q={{ q|urlencode }}&amp;pagina={{ pagina_projetos.previous_page_number }}">Anterior</a>
+                        </li>
+                    {% else %}
+                        <li class="page-item disabled"><span class="page-link">Anterior</span></li>
+                    {% endif %}
+
+                    <li class="page-item active" aria-current="page">
+                        <span class="page-link">{{ pagina_projetos.number }} de {{ pagina_projetos.paginator.num_pages }}</span>
+                    </li>
+
+                    {% if pagina_projetos.has_next %}
+                        <li class="page-item">
+                            <a class="page-link" href="?situacao={{ situacao|urlencode }}&amp;q={{ q|urlencode }}&amp;pagina={{ pagina_projetos.next_page_number }}">Próxima</a>
+                        </li>
+                    {% else %}
+                        <li class="page-item disabled"><span class="page-link">Próxima</span></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        {% endif %}
     </section>
 {% endblock %}
