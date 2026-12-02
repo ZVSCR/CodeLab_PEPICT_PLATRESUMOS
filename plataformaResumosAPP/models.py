@@ -284,6 +284,18 @@ class Revista(models.Model):
         return f'{self.titulo} - {self.semestre}'
 
 
+class FechamentoRevista(models.Model):
+    revista = models.OneToOneField(Revista, on_delete=models.PROTECT, related_name='fechamento')
+    fechado_em = models.DateTimeField(auto_now_add=True)
+    fechado_por = models.ForeignKey(
+        Usuario, on_delete=models.SET_NULL, null=True, related_name='cadernos_fechados',
+    )
+    nome_responsavel = models.TextField()
+    titulo = models.CharField(max_length=255)
+    resumos = models.JSONField(editable=False)
+    pdf = models.BinaryField(editable=False)
+
+
 class ProjetoRevista(models.Model):
 
     revista = models.ForeignKey(

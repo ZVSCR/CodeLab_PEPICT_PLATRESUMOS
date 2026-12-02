@@ -12,7 +12,10 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from . import topdf
-from .models import Usuario, Semestre, Turma, Projeto, Revista, ProjetoRevista, Inscricao, Submissao, ODS, Programa
+from .models import (
+    Usuario, Semestre, Turma, Projeto, Revista, FechamentoRevista,
+    ProjetoRevista, Inscricao, Submissao, ODS, Programa,
+)
 from .topdf import to_pdf
 from .views import TemporaryFileResponse, data_local_pepict, gera_capitulos
 
@@ -1099,6 +1102,162 @@ class CadernoEditavelTest(TestCase):
         )
         numero_impresso = int(pagina_do_resumo.strip().splitlines()[-1].strip())
         self.assertEqual(no_sumario, numero_impresso)
+
+
+class FechamentoCadernoTest(TestCase):
+    PDF_FINAL = b'%PDF-1.4\nConteudo arquivado\n%%EOF\n'
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.coordenador = Usuario.objects.create_user(
+            'coordenador-fechamento', tipo_usuario=3, first_name='Ana', last_name='Coordenação',
+        )
+        cls.professor = Usuario.objects.create_user('professor-fechamento', tipo_usuario=2)
+        semestre = Semestre.objects.create(ano=2026, semestre=2, coordenador=cls.coordenador)
+        cls.turma = Turma.objects.create(
+            responsavel=cls.professor, semestre=semestre, nome_turma='Turma A',
+            codigo_acesso='FECHA1', disciplina='Disciplina A', curso='Curso',
+        )
+        cls.revista = Revista.objects.create(
+            semestre=semestre, titulo='Edição do semestre', introducao='Introdução salva para a edição.',
+        )
+        cls.beta = cls.cria_projeto('beta', 'Resumo Beta')
+        cls.alfa = cls.cria_projeto('alfa', 'Resumo Alfa')
+        cls.fora = cls.cria_projeto('fora', 'Resumo fora da seleção')
+        for projeto in (cls.beta, cls.alfa):
+            ProjetoRevista.objects.create(revista=cls.revista, projeto=projeto)
+
+    @classmethod
+    def cria_projeto(cls, usuario, titulo):
+        aluno = Usuario.objects.create_user(f'{usuario}-fechamento', tipo_usuario=1)
+        return Projeto.objects.create(
+            aluno=aluno, turma=cls.turma, titulo_projeto=titulo, nome_autores='Autoria registrada',
+            objetivos_trabalho='Objetivos', metodologia_projeto='Metodologia',
+            resultados_projeto='Resultados', justificativa_ods='Justificativa',
+            reflexao_projeto='Reflexão', status_projeto=2,
+        )
+
+    def setUp(self):
+        self.url_caderno = reverse('caderno', args=[self.revista.pk])
+        self.url_fechar = reverse('fechar_revista', args=[self.revista.pk])
+        self.url_pdf = reverse('pdf_revista', args=[self.revista.pk])
+        self.client.force_login(self.coordenador)
+
+    def compila_pdf_de_teste(self, dados, output_dir):
+        caminho = Path(output_dir) / 'caderno.pdf'
+        caminho.write_bytes(self.PDF_FINAL)
+        return str(caminho)
+
+    def test_fecha_com_pdf_auditoria_e_lista_na_ordem_da_compilacao(self):
+        self.assertTrue(self.client.get(self.url_caderno).context['pode_fechar'])
+        with patch('plataformaResumosAPP.views.to_pdf', side_effect=self.compila_pdf_de_teste) as compila:
+            self.assertRedirects(self.client.post(self.url_fechar), self.url_caderno)
+        compila.assert_called_once()
+        dados, diretorio = compila.call_args.args
+        self.assertFalse(Path(diretorio).exists())
+        self.assertEqual(dados['introducao'], 'Introdução salva para a edição.')
+        self.assertLess(dados['capitulos'].index('Resumo Alfa'), dados['capitulos'].index('Resumo Beta'))
+        self.assertNotIn('Resumo fora da seleção', dados['capitulos'])
+
+        fechamento = FechamentoRevista.objects.get(revista=self.revista)
+        self.assertEqual(bytes(fechamento.pdf), self.PDF_FINAL)
+        self.assertEqual(fechamento.fechado_por, self.coordenador)
+        self.assertEqual(fechamento.nome_responsavel, 'Ana Coordenação')
+        self.assertEqual(fechamento.titulo, self.revista.titulo)
+        self.assertIsNotNone(fechamento.fechado_em)
+        self.assertEqual([resumo['projeto_id'] for resumo in fechamento.resumos], [self.alfa.pk, self.beta.pk])
+
+        contexto = self.client.get(self.url_caderno).context
+        self.assertTrue(contexto['caderno_fechado'])
+        self.assertFalse(contexto['pode_fechar'])
+        self.assertEqual(contexto['fechamento'], fechamento)
+        self.assertIn('pdf', contexto['fechamento'].get_deferred_fields())
+
+    def test_download_e_post_repetido_usam_o_mesmo_arquivo_final(self):
+        with patch('plataformaResumosAPP.views.to_pdf', side_effect=self.compila_pdf_de_teste):
+            self.client.post(self.url_fechar)
+        registro = FechamentoRevista.objects.get(revista=self.revista)
+
+        Projeto.objects.filter(pk=self.alfa.pk).update(titulo_projeto='Título atualizado na origem')
+        with patch('plataformaResumosAPP.views.to_pdf') as compila:
+            self.assertRedirects(self.client.post(self.url_fechar), self.url_caderno)
+            for _ in range(2):
+                resposta = self.client.get(self.url_pdf)
+                self.assertEqual(resposta['Content-Type'], 'application/pdf')
+                self.assertIn(f'caderno_{self.revista.pk}.pdf', resposta['Content-Disposition'])
+                self.assertEqual(b''.join(resposta.streaming_content), self.PDF_FINAL)
+        compila.assert_not_called()
+        fechamento = FechamentoRevista.objects.get(revista=self.revista)
+        self.assertEqual(fechamento.fechado_em, registro.fechado_em)
+        self.assertEqual(fechamento.resumos[0]['titulo'], 'Resumo Alfa')
+
+    def test_impede_editar_o_caderno_e_alterar_a_selecao_apos_fechar(self):
+        with patch('plataformaResumosAPP.views.to_pdf', side_effect=self.compila_pdf_de_teste):
+            self.client.post(self.url_fechar)
+
+        self.assertRedirects(
+            self.client.post(self.url_caderno, {'titulo': 'Tentativa de edição'}), self.url_caderno,
+        )
+        self.revista.refresh_from_db()
+        self.assertEqual(self.revista.titulo, 'Edição do semestre')
+
+        url_selecao = reverse('projetos_aprovados', args=[self.turma.pk])
+        self.client.post(url_selecao, {'projeto_id': self.alfa.pk})
+        self.client.post(url_selecao, {'projeto_id': self.fora.pk, 'incluir': '1'})
+        self.assertCountEqual(
+            ProjetoRevista.objects.filter(revista=self.revista).values_list('projeto_id', flat=True),
+            [self.alfa.pk, self.beta.pk],
+        )
+        contexto_selecao = self.client.get(url_selecao).context
+        self.assertTrue(contexto_selecao['caderno_fechado'])
+        self.assertEqual(contexto_selecao['total_incluidos'], 2)
+        contexto_leitura = self.client.get(reverse('projeto_leitura', args=[self.alfa.pk])).context
+        self.assertTrue(contexto_leitura['caderno_fechado'])
+        self.assertTrue(contexto_leitura['na_revista'])
+
+    def test_exige_pelo_menos_um_resumo_aprovado_incluido(self):
+        Projeto.objects.filter(pk__in=[self.alfa.pk, self.beta.pk]).update(status_projeto=3)
+        with patch('plataformaResumosAPP.views.to_pdf') as compila:
+            resposta = self.client.post(self.url_fechar, follow=True)
+        self.assertContains(resposta, 'Inclua pelo menos um resumo aprovado')
+        self.assertFalse(resposta.context['pode_fechar'])
+        compila.assert_not_called()
+        self.assertFalse(FechamentoRevista.objects.exists())
+
+    def test_falha_na_compilacao_preserva_rascunho_para_nova_tentativa(self):
+        with patch('plataformaResumosAPP.views.to_pdf', side_effect=RuntimeError('Falha de compilação')):
+            resposta = self.client.post(self.url_fechar, follow=True)
+        self.assertContains(resposta, 'Não foi possível gerar o PDF final')
+        self.assertFalse(FechamentoRevista.objects.exists())
+        self.assertTrue(resposta.context['pode_fechar'])
+        self.assertEqual(ProjetoRevista.objects.filter(revista=self.revista).count(), 2)
+        with patch('plataformaResumosAPP.views.to_pdf', side_effect=self.compila_pdf_de_teste):
+            self.assertRedirects(self.client.post(self.url_fechar), self.url_caderno)
+        self.assertTrue(FechamentoRevista.objects.filter(revista=self.revista).exists())
+
+    def test_fechamento_exige_post_e_permissao_da_coordenacao(self):
+        self.assertEqual(self.client.get(self.url_fechar).status_code, 405)
+        self.client.force_login(self.professor)
+        with patch('plataformaResumosAPP.views.to_pdf') as compila:
+            self.assertEqual(self.client.post(self.url_fechar).status_code, 403)
+        compila.assert_not_called()
+        self.assertFalse(FechamentoRevista.objects.exists())
+
+    @skipUnless(shutil.which('pdflatex') and shutil.which('pdftotext'), 'precisa do pdflatex e do pdftotext')
+    def test_pdf_final_real_fica_disponivel_apos_limpeza_dos_temporarios(self):
+        self.assertRedirects(self.client.post(self.url_fechar), self.url_caderno)
+        fechamento = FechamentoRevista.objects.get(revista=self.revista)
+        with patch('plataformaResumosAPP.views.to_pdf') as compila:
+            resposta = self.client.get(self.url_pdf)
+            conteudo = b''.join(resposta.streaming_content)
+        compila.assert_not_called()
+        self.assertEqual(conteudo, bytes(fechamento.pdf))
+        pdf = Path(pasta_temporaria(self)) / 'caderno-final.pdf'
+        pdf.write_bytes(conteudo)
+        texto = subprocess.run(['pdftotext', str(pdf), '-'], text=True, capture_output=True, check=True).stdout
+        self.assertIn('Resumo Alfa', texto)
+        self.assertIn('Resumo Beta', texto)
+        self.assertNotIn('Resumo fora da seleção', texto)
 
 
 class LeituraResumoCoordenadorTest(TestCase):
