@@ -33,13 +33,15 @@ Rode `docker compose up -d --build` de novo quando mudar o `Pipfile` ou o `Docke
 
 ## Produção
 
-A produção roda a imagem do `Dockerfile` (etapa `prod`, com gunicorn) pelo `docker-compose.prod.yml`. O banco fica no Neon (PostgreSQL gerenciado).
+A produção roda a imagem do `Dockerfile` (etapa `prod`, com gunicorn) pelo `docker-compose.prod.yml`, que sobe o app e o banco PostgreSQL em container no mesmo VPS. Os dados ficam no volume `plataforma-resumos_pgdata`.
+
+> Servidor compartilhado: nunca rode `docker compose down -v`, porque isso apaga o volume do banco.
 
 ```bash
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-O `.env` do servidor precisa de `DEBUG=False`, uma `SECRET_KEY` própria, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` e a `DATABASE_URL` do Neon. Veja o `.env.example`. O container escuta só em `127.0.0.1:8000`: o acesso externo passa por um proxy com HTTPS (Caddy ou nginx) na frente.
+O `.env` do servidor precisa de `DEBUG=False`, uma `SECRET_KEY` própria, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` e uma `POSTGRES_PASSWORD` forte (o compose monta a `DATABASE_URL` sozinho). Veja o `.env.example`. O container escuta só em `127.0.0.1:8000`: o acesso externo passa por um proxy com HTTPS (Caddy ou nginx) na frente.
 
 ## Geração de PDFs
 

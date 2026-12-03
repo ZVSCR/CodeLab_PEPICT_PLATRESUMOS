@@ -2,7 +2,7 @@
 # Keep LF line endings: this script is bind-mounted into Linux containers.
 set -e
 
-# Aplica as migrações no banco (Neon) antes de subir o servidor.
+# Aplica as migrações no banco antes de subir o servidor.
 # Para pular (ex.: rodar outro comando), use RUN_MIGRATIONS=false.
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
     echo "Aplicando migrações..."
