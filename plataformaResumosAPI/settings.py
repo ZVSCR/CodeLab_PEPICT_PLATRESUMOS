@@ -103,7 +103,7 @@ AUTH_USER_MODEL = 'plataformaResumosAPP.Usuario'
 
 # O banco é sempre PostgreSQL, configurado pela DATABASE_URL:
 #  - desenvolvimento: Postgres local do docker-compose.yml
-#  - produção: Neon (com ?sslmode=require)
+#  - produção: Postgres em container no VPS (docker-compose.prod.yml)
 DATABASE_URL = os.environ.get('DATABASE_URL')
 if not DATABASE_URL:
     raise RuntimeError('Defina a variável de ambiente DATABASE_URL (veja o .env.example).')
@@ -112,7 +112,7 @@ DATABASES = {
     'default': dj_database_url.parse(
         DATABASE_URL,
         conn_max_age=600,
-        # Testa a conexão antes de reutilizar: o Neon fecha conexões ociosas
+        # Testa a conexão antes de reutilizar (ex.: depois de o banco reiniciar)
         conn_health_checks=True,
     )
 }
