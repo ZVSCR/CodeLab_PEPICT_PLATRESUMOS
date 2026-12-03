@@ -2,22 +2,37 @@ import os
 import random
 import string
 import tempfile
+from io import BytesIO
 from itertools import groupby
+from zoneinfo import ZoneInfo
 from .topdf import LatexPronto, to_pdf, escapa_latex
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout, get_user_model
-from .forms import LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma, ProjetoForm,BuscaUsuarioForm, RevistaForm
+from .forms import (
+    LoginForm, UsuarioCreationForm, CriacaoTurma, InscricaoEmTurma,
+    PrazoTurmaForm, ProjetoForm, ParecerCriteriosForm, BuscaUsuarioForm, RevistaForm,
+)
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.views.decorators.http import require_POST
+from django.core.paginator import Paginator
+from django.views.decorators.http import require_http_methods, require_POST
 from django.http import FileResponse, HttpResponseForbidden
-from .models import Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista, ProjetoRevista,Usuario
+from .models import (
+    Turma, Semestre, Inscricao, Projeto, Programa, ODS, Submissao, Revista,
+    FechamentoRevista, ProjetoRevista, Usuario,
+)
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Max, Prefetch, Q
+from django.db.models import Count, Exists, F, Max, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models.functions import Concat
 from django.urls import reverse
+from django.utils import timezone
 from urllib.parse import urlencode
 
 User = get_user_model()
+
+
+def data_local_pepict():
+    return timezone.localdate(timezone=ZoneInfo('America/Sao_Paulo'))
 
 
 class TemporaryFileResponse(FileResponse):
@@ -98,16 +113,26 @@ def dashboard_aluno(request):
         return HttpResponseForbidden()
     
    
-    lista_inscricoes = Inscricao.objects.filter(aluno=request.user)
+    lista_inscricoes = Inscricao.objects.filter(aluno=request.user).select_related('turma')
+    projetos_aluno = Projeto.objects.filter(aluno=request.user)
+    projetos_por_turma = {
+        projeto.turma_id: projeto
+        for projeto in projetos_aluno.annotate(
+            ja_enviou=Exists(Submissao.objects.filter(projeto_id=OuterRef('pk'))),
+        )
+    }
+    hoje = data_local_pepict()
     
 
     for inscricao in lista_inscricoes:
-        inscricao.projeto_vinculado = Projeto.objects.filter(aluno=request.user, turma=inscricao.turma).first()
+        projeto = projetos_por_turma.get(inscricao.turma_id)
+        inscricao.projeto_vinculado = projeto
+        inscricao.ja_enviou = projeto is not None and projeto.ja_enviou
+        inscricao.prazo_vencido = inscricao.turma.prazo_vencido(hoje)
 
     # Contadores do painel: turmas do semestre mais recente,
     # resumos editáveis (Rascunho/Rejeitado) e resumos aguardando avaliação (Em análise)
     semestre_atual = Semestre.objects.order_by('-ano', '-semestre').first()
-    projetos_aluno = Projeto.objects.filter(aluno=request.user)
 
     return render(request, 'aluno/dashboard_aluno.html', {
         'lista_inscricoes': lista_inscricoes,
@@ -256,43 +281,42 @@ def relatorio_view(request, inscricao_id):
         projeto.programa.add(prog1)
 
     if request.method == 'POST':
-  
-        if projeto.status_projeto not in [0, 3]:
-            messages.error(request, "Este relatório não pode ser editado pois já foi submetido.")
-            return redirect('relatorio_projeto', inscricao_id=inscricao.id)
-
-        # Os dois botões enviam o mesmo formulário: acao=rascunho ou acao=enviar
-        enviar = request.POST.get('acao') == 'enviar'
-
-        # Primeiro salva o que está na tela, mesmo incompleto (nada digitado se perde)
-        form = ProjetoForm(request.POST, instance=projeto, rascunho=True)
-
-        if form.is_valid():
-            form.save()
-
-            if not enviar:
-                messages.success(request, "Dados do relatório salvos com sucesso!")
+        with transaction.atomic():
+            projeto = Projeto.objects.select_for_update().get(pk=projeto.pk)
+            if projeto.status_projeto not in [0, 3]:
+                messages.error(request, "Este relatório não pode ser editado pois já foi submetido.")
                 return redirect('relatorio_projeto', inscricao_id=inscricao.id)
 
-            # Envio: os mesmos dados, agora exigindo todos os campos e de 1 a 3 ODS
-            form = ProjetoForm(request.POST, instance=projeto)
+            # Salva mesmo incompleto antes de validar os requisitos para envio.
+            form = ProjetoForm(request.POST, instance=projeto, rascunho=True)
             if form.is_valid():
-                envia_para_analise(projeto)
-                messages.success(request, "Projeto submetido com sucesso!")
-                return redirect('dashboard_aluno')
+                form.save()
+                if request.POST.get('acao') != 'enviar':
+                    messages.success(request, "Dados do relatório salvos com sucesso!")
+                    return redirect('relatorio_projeto', inscricao_id=inscricao.id)
 
-            messages.error(request, "Rascunho salvo, mas o resumo ainda não pode ser enviado. Preencha os campos indicados.")
-        else:
-            messages.error(request, "Erro ao salvar. Verifique os campos (ODS: no máximo 3).")
+                form = ProjetoForm(request.POST, instance=projeto)
+                if form.is_valid():
+                    envia_para_analise(projeto)
+                    messages.success(request, "Projeto submetido com sucesso!")
+                    return redirect('dashboard_aluno')
+
+                messages.error(
+                    request,
+                    "Rascunho salvo, mas o resumo ainda não pode ser enviado. Preencha os campos indicados.",
+                )
+            else:
+                messages.error(request, "Erro ao salvar. Verifique os campos (ODS: no máximo 3).")
     else:
         form = ProjetoForm(instance=projeto)
 
-    submissao = projeto.submissoes.order_by('-data_submissao').first()
- 
+    submissoes = list(projeto.submissoes.all())
+
     return render(request, "aluno/relatorio.html", {
         "projeto": projeto,
         "form": form,
-        "submissao": submissao,
+        "submissao": next(iter(submissoes), None),
+        "submissoes": submissoes,
         "editavel": projeto.status_projeto in [0, 3],
         # (id da seção no template, nome mostrado no card de progresso)
         "secoes_progresso": [
@@ -305,22 +329,34 @@ def relatorio_view(request, inscricao_id):
 
 
 def envia_para_analise(projeto):
-    """Muda o status para "Em análise" e registra a submissão para o professor."""
-    with transaction.atomic():
-        projeto.status_projeto = 1
-        projeto.save()
-        Submissao.objects.create(projeto=projeto, resultado_submissao=0)
+    """Registra a versão enviada com o projeto bloqueado pela transação do chamador."""
+    conteudo_enviado = {
+        'titulo_projeto': projeto.titulo_projeto,
+        'nome_autores': projeto.nome_autores,
+        'objetivos_trabalho': projeto.objetivos_trabalho,
+        'metodologia_projeto': projeto.metodologia_projeto,
+        'resultados_projeto': projeto.resultados_projeto,
+        'justificativa_ods': projeto.justificativa_ods,
+        'reflexao_projeto': projeto.reflexao_projeto,
+        'referencia_projeto': projeto.referencia_projeto,
+        'programas': list(projeto.programa.order_by('nome', 'pk').values_list('nome', flat=True)),
+        'ods': [str(ods) for ods in projeto.ods.order_by('numero', 'pk')],
+    }
+    Submissao.objects.create(projeto=projeto, conteudo_enviado=conteudo_enviado)
+    projeto.status_projeto = 1
+    projeto.save(update_fields=['status_projeto'])
 
 
 # A tela de edição envia pelo relatorio_view (acao=enviar). Esta rota continua
 # para envios diretos, mas só aceita POST e valida o que já está salvo.
 @login_required
 @require_POST
+@transaction.atomic
 def submissao_view(request, projeto_id):
     if request.user.tipo_usuario != 1:
         return HttpResponseForbidden()
     
-    projeto = get_object_or_404(Projeto, id=projeto_id, aluno=request.user)
+    projeto = get_object_or_404(Projeto.objects.select_for_update(), id=projeto_id, aluno=request.user)
 
     if projeto.status_projeto not in [0, 3]:
         messages.error(request, "Este projeto não pode ser submetido no momento.")
@@ -338,81 +374,152 @@ def submissao_view(request, projeto_id):
     return redirect('dashboard_aluno')
 
 @login_required
+@require_http_methods(['GET', 'HEAD', 'POST'])
 def painel_turma_view(request, turma_id):
     if request.user.tipo_usuario != 2:
         return HttpResponseForbidden()
 
-    #busca turmas do professor conectado
     turma = get_object_or_404(
         Turma.objects.select_related('semestre', 'responsavel'),
         id=turma_id,
         responsavel=request.user
     )
 
-    # Projetos com pelo menos uma submissão; data_envio = data da última submissão
-    projetos = list(
-        Projeto.objects
-        .filter(turma=turma)
+    prazo_form = PrazoTurmaForm(
+        request.POST if request.method == 'POST' else None,
+        instance=turma,
+    )
+    if request.method == 'POST' and prazo_form.is_valid():
+        turma = prazo_form.save(commit=False)
+        turma.save(update_fields=['prazo_entrega'])
+        messages.success(request, "Prazo de entrega atualizado.")
+        return redirect('painel_turma', turma_id=turma.pk)
+
+    submissoes_projeto = Submissao.objects.filter(projeto_id=OuterRef('pk'))
+    projetos_submetidos = Projeto.objects.filter(turma=turma).filter(Exists(submissoes_projeto))
+    totais = projetos_submetidos.aggregate(
+        stat_submetidos=Count('pk'),
+        stat_em_analise=Count('pk', filter=Q(status_projeto=1)),
+        stat_aprovados=Count('pk', filter=Q(status_projeto=2)),
+    )
+
+    situacoes = {'em_analise': 1, 'aprovado': 2, 'rejeitado': 3, 'todos': None}
+    situacao = request.GET.get('situacao', 'em_analise')
+    if situacao not in situacoes:
+        situacao = 'em_analise'
+    q = request.GET.get('q', '').strip()
+
+    fila = projetos_submetidos
+    if situacoes[situacao] is not None:
+        fila = fila.filter(status_projeto=situacoes[situacao])
+    if q:
+        fila = fila.alias(
+            nome_aluno=Concat('aluno__first_name', Value(' '), 'aluno__last_name'),
+        ).filter(
+            Q(nome_aluno__icontains=q) | Q(aluno__username__icontains=q) | Q(titulo_projeto__icontains=q)
+        )
+
+    # A data mais recente da submissão é também a entrada na fila em caso de reenvio.
+    ordem = ('data_envio', 'pk') if situacao == 'em_analise' else ('-data_envio', '-pk')
+    fila = fila.select_related('aluno').annotate(
+        data_envio=Subquery(submissoes_projeto.values('data_submissao')[:1]),
+    ).order_by(*ordem)
+    pagina_projetos = Paginator(fila, 20).get_page(request.GET.get('pagina'))
+
+    inscricoes = Inscricao.objects.filter(turma=turma)
+    alunos_com_envio = set(projetos_submetidos.values_list('aluno_id', flat=True))
+    inscricoes_sem_envio = list(
+        inscricoes.exclude(aluno_id__in=alunos_com_envio)
         .select_related('aluno')
-        .annotate(data_envio=Max('submissoes__data_submissao'))
-        .filter(data_envio__isnull=False)
-        .order_by('-data_envio', '-id')
+        .order_by('aluno__first_name', 'aluno__last_name', 'aluno__username')
     )
 
     return render(request, 'professor/painel_turma.html', {
         'turma': turma,
-        'projetos': projetos,
-        'stat_submetidos': len(projetos),
-        'stat_em_analise': sum(1 for p in projetos if p.status_projeto == 1),
-        'stat_aprovados': sum(1 for p in projetos if p.status_projeto == 2),
+        'projetos': pagina_projetos.object_list,
+        'pagina_projetos': pagina_projetos,
+        'situacao': situacao,
+        'q': q,
+        'prazo_form': prazo_form,
+        'prazo_vencido': turma.prazo_vencido(data_local_pepict()),
+        'inscricoes_sem_envio': inscricoes_sem_envio,
+        'stat_inscritos': inscricoes.count(),
+        'stat_sem_envio': len(inscricoes_sem_envio),
+        **totais,
     })
 
 @login_required
+@transaction.atomic
 def projeto_analise_view(request, projeto_id):
     if request.user.tipo_usuario != 2:
         return HttpResponseForbidden()
  
-    projeto = get_object_or_404(
-        Projeto,
-        id=projeto_id,
-        turma__responsavel=request.user
-    )
- 
-    submissao = projeto.submissoes.order_by('-data_submissao').first()
+    projetos = Projeto.objects.select_related('aluno', 'turma__responsavel')
+    if request.method == 'POST':
+        projetos = projetos.select_for_update(of=('self',))
+    projeto = get_object_or_404(projetos, id=projeto_id, turma__responsavel=request.user)
+
+    submissoes = projeto.submissoes.all()
+    if request.method == 'POST':
+        submissao = submissoes.first()
+    else:
+        submissoes = list(submissoes)
+        submissao = next(iter(submissoes), None)
  
     if not submissao:
         messages.error(request, "Este projeto não possui submissões.")
         return redirect('painel_turma', turma_id=projeto.turma.id)
  
     ja_avaliado = submissao.resultado_submissao != 0
- 
+    contexto = {
+        'projeto': projeto,
+        'submissao': submissao,
+        'submissoes': submissoes,
+        'ja_avaliado': ja_avaliado,
+    }
+
     if request.method == 'POST':
+        if request.POST.get('submissao_id') != str(submissao.pk):
+            messages.error(request, "Confira a submissão mais recente antes de registrar o parecer.")
+            return redirect('projeto_analise', projeto_id=projeto.id)
+
         if ja_avaliado:
             messages.error(request, "Esta submissão já foi avaliada e não pode ser alterada.")
             return redirect('projeto_analise', projeto_id=projeto.id)
  
-        feedback = request.POST.get('feedback', '').strip()
-        decisao = request.POST.get('decisao')
- 
-        if decisao not in ['1', '2']:
-            messages.error(request, "Avaliação inválida.")
-            return redirect('projeto_analise', projeto_id=projeto.id)
- 
+        parecer_criterios = None
+        if 'parecer_por_criterios' in request.POST:
+            parecer_form = ParecerCriteriosForm(request.POST)
+            if not parecer_form.is_valid():
+                contexto['parecer_form'] = parecer_form
+                return render(request, 'professor/projeto_aluno.html', contexto)
+            feedback = parecer_form.cleaned_data['feedback']
+            decisao = parecer_form.cleaned_data['decisao']
+            parecer_criterios = parecer_form.cleaned_data['parecer_criterios']
+        else:
+            # O formulário de texto livre continua disponível durante a integração da interface.
+            feedback = request.POST.get('feedback', '').strip()
+            decisao = request.POST.get('decisao')
+            if decisao not in ['1', '2']:
+                messages.error(request, "Avaliação inválida.")
+                return redirect('projeto_analise', projeto_id=projeto.id)
+
         submissao.feedback = feedback
         submissao.resultado_submissao = int(decisao)
-        submissao.save()
+        submissao.data_avaliacao = timezone.now()
+        submissao.parecer_criterios = parecer_criterios
+        submissao.save(update_fields=[
+            'feedback', 'resultado_submissao', 'data_avaliacao', 'parecer_criterios',
+        ])
  
         projeto.status_projeto = 2 if decisao == '1' else 3
-        projeto.save()
+        projeto.save(update_fields=['status_projeto'])
  
         messages.success(request, "Avaliação registrada com sucesso.")
         return redirect('painel_turma', turma_id=projeto.turma.id)
  
-    return render(request, "professor/projeto_aluno.html", {
-        'projeto': projeto,
-        'submissao': submissao,
-        'ja_avaliado': ja_avaliado,
-    })
+    contexto['parecer_form'] = ParecerCriteriosForm()
+    return render(request, 'professor/projeto_aluno.html', contexto)
 
 @login_required
 def turmas_coordenador_view(request):
@@ -473,22 +580,21 @@ def projetos_aprovados_view(request, turma_id):
         defaults={'titulo': f'Revista {turma.semestre}'}
     )
 
-    projetos_na_revista = set(
-        ProjetoRevista.objects.filter(revista=revista).values_list('projeto_id', flat=True)
-    )
-
     # Cada interruptor da tela envia um projeto por vez: incluir=1 liga, sem incluir desliga
     if request.method == 'POST':
         projeto = get_object_or_404(Projeto, id=request.POST.get('projeto_id'), turma=turma, status_projeto=2)
-
-        if request.POST.get('incluir') == '1':
-            _, criado = ProjetoRevista.objects.get_or_create(revista=revista, projeto=projeto)
-            if criado:
-                messages.success(request, f'"{projeto.titulo_projeto}" foi incluído na {revista.titulo}.')
-        else:
-            removidos, _ = ProjetoRevista.objects.filter(revista=revista, projeto=projeto).delete()
-            if removidos:
-                messages.info(request, f'"{projeto.titulo_projeto}" foi retirado da {revista.titulo}.')
+        with transaction.atomic():
+            revista = get_object_or_404(Revista.objects.select_for_update(), pk=revista.pk)
+            if FechamentoRevista.objects.filter(revista=revista).exists():
+                messages.error(request, 'A seleção de resumos do caderno fechado está disponível para consulta.')
+            elif request.POST.get('incluir') == '1':
+                _, criado = ProjetoRevista.objects.get_or_create(revista=revista, projeto=projeto)
+                if criado:
+                    messages.success(request, f'"{projeto.titulo_projeto}" foi incluído na {revista.titulo}.')
+            else:
+                removidos, _ = ProjetoRevista.objects.filter(revista=revista, projeto=projeto).delete()
+                if removidos:
+                    messages.info(request, f'"{projeto.titulo_projeto}" foi retirado da {revista.titulo}.')
 
         # O botão da tela de leitura volta para ela mesma
         if request.POST.get('voltar') == 'leitura':
@@ -496,6 +602,14 @@ def projetos_aprovados_view(request, turma_id):
 
         # volta para o mesmo card em vez do topo da página
         return redirect(reverse('projetos_aprovados', args=[turma.id]) + f'#projeto-{projeto.id}')
+
+    fechamento = fechamento_do_caderno(revista)
+    if fechamento:
+        projetos_na_revista = {resumo['projeto_id'] for resumo in fechamento.resumos}
+    else:
+        projetos_na_revista = set(
+            ProjetoRevista.objects.filter(revista=revista).values_list('projeto_id', flat=True)
+        )
 
     projetos = list(projetos)
     for projeto in projetos:
@@ -509,6 +623,7 @@ def projetos_aprovados_view(request, turma_id):
         'revista': revista,
         'total_incluidos': total_incluidos,
         'total_nao_incluidos': len(projetos) - total_incluidos,
+        'caderno_fechado': fechamento is not None,
     })
  
  
@@ -527,12 +642,17 @@ def projeto_leitura_view(request, projeto_id):
 
     # Só consulta: a revista do semestre é criada ao incluir o primeiro resumo
     revista = Revista.objects.filter(semestre=projeto.turma.semestre).first()
-    na_revista = bool(revista) and ProjetoRevista.objects.filter(revista=revista, projeto=projeto).exists()
+    fechamento = fechamento_do_caderno(revista) if revista else None
+    if fechamento:
+        na_revista = any(resumo['projeto_id'] == projeto.pk for resumo in fechamento.resumos)
+    else:
+        na_revista = bool(revista) and ProjetoRevista.objects.filter(revista=revista, projeto=projeto).exists()
 
     return render(request, 'coordenador/projeto_leitura.html', {
         'projeto': projeto,
         'revista': revista,
         'na_revista': na_revista,
+        'caderno_fechado': fechamento is not None,
     })
 
 
@@ -604,7 +724,7 @@ def projetos_do_caderno(revista):
     )
 
 
-def gera_capitulos(revista):
+def gera_capitulos(revista, projetos=None):
     """
     Monta o LaTeX dos capítulos do caderno: um capítulo por turma, uma seção por resumo.
     O texto dos alunos é escapado aqui, porque entra no meio de comandos LaTeX montados
@@ -612,11 +732,14 @@ def gera_capitulos(revista):
     """
     partes = []
 
-    for turma, projetos in groupby(projetos_do_caderno(revista), key=lambda p: p.turma):
+    if projetos is None:
+        projetos = projetos_do_caderno(revista)
+
+    for turma, resumos_turma in groupby(projetos, key=lambda p: p.turma):
 
         partes.append(fr"\chapter{{{escapa_latex(turma.disciplina)}}}" + "\n\n")
 
-        for projeto in projetos:
+        for projeto in resumos_turma:
 
             programas_vinculados = ", ".join([p.nome for p in projeto.programa.all()])
 
@@ -643,20 +766,17 @@ def gera_capitulos(revista):
 
     return LatexPronto("".join(partes))
 
-@login_required
-def gera_revista_view(request, revista_id):
-    if request.user.tipo_usuario != 3:
-        return HttpResponseForbidden()
+def fechamento_do_caderno(revista):
+    return FechamentoRevista.objects.defer('pdf').filter(revista=revista).first()
 
-    revista = get_object_or_404(Revista.objects.select_related('semestre__coordenador'), pk=revista_id)
-    data_formatada = revista.data_criacao.strftime('%Y')
 
+def compila_caderno(revista, pasta_temporaria, projetos=None):
     # Conteúdo salvo na tela "Caderno de Resumos"; em branco usa o padrão.
     # Texto puro: o to_tex escapa cada campo do jeito certo (linhas, parágrafos...)
     dados = {
         'document_type': 'revista',
         'titulo_revista': revista.titulo,
-        'data': data_formatada,
+        'data': revista.data_criacao.strftime('%Y'),
         'introducao': revista.introducao or revista.introducao_padrao(),
         'coordenador_geral': revista.coordenador_geral or revista.coordenador_geral_padrao(),
         'coordenador_editorial': revista.coordenador_editorial,
@@ -664,12 +784,27 @@ def gera_revista_view(request, revista_id):
         'revisao': revista.revisao,
         'diagramacao': revista.diagramacao,
         'organizadores': revista.organizadores,
-        'capitulos': gera_capitulos(revista),
+        'capitulos': gera_capitulos(revista, projetos),
     }
+    return to_pdf(dados, pasta_temporaria)
+
+
+@login_required
+def gera_revista_view(request, revista_id):
+    if request.user.tipo_usuario != 3:
+        return HttpResponseForbidden()
+
+    revista = get_object_or_404(Revista.objects.select_related('semestre__coordenador'), pk=revista_id)
+    pdf_final = FechamentoRevista.objects.filter(revista=revista).values_list('pdf', flat=True).first()
+    if pdf_final is not None:
+        return FileResponse(
+            BytesIO(pdf_final), as_attachment=True, filename=f'caderno_{revista.pk}.pdf',
+            content_type='application/pdf',
+        )
 
     temporary_directory = tempfile.TemporaryDirectory()
     try:
-        pdf_gerado = to_pdf(dados, temporary_directory.name)
+        pdf_gerado = compila_caderno(revista, temporary_directory.name)
 
         if os.path.exists(pdf_gerado):
             response = TemporaryFileResponse(
@@ -692,13 +827,71 @@ def gera_revista_view(request, revista_id):
 
 
 @login_required
+@require_POST
+@transaction.atomic
+def fechar_revista_view(request, revista_id):
+    if request.user.tipo_usuario != 3:
+        return HttpResponseForbidden()
+
+    revistas = Revista.objects.select_related('semestre__coordenador').select_for_update(of=('self',))
+    revista = get_object_or_404(revistas, pk=revista_id)
+    if FechamentoRevista.objects.filter(revista=revista).exists():
+        messages.info(request, 'Este caderno já está fechado.')
+        return redirect('caderno', revista_id=revista.pk)
+
+    projetos = list(projetos_do_caderno(revista))
+    if not projetos:
+        messages.error(request, 'Inclua pelo menos um resumo aprovado para fechar o caderno.')
+        return redirect('caderno', revista_id=revista.pk)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix='caderno-final-') as pasta:
+            caminho_pdf = compila_caderno(revista, pasta, projetos)
+            with open(caminho_pdf, 'rb') as arquivo:
+                pdf = arquivo.read()
+            if not pdf.startswith(b'%PDF-'):
+                raise RuntimeError('O arquivo gerado não é um PDF.')
+    except (OSError, RuntimeError):
+        messages.error(request, 'Não foi possível gerar o PDF final. O caderno está aberto para nova tentativa.')
+        return redirect('caderno', revista_id=revista.pk)
+
+    FechamentoRevista.objects.create(
+        revista=revista,
+        fechado_por=request.user,
+        nome_responsavel=request.user.get_full_name() or request.user.username,
+        titulo=revista.titulo,
+        resumos=[
+            {
+                'projeto_id': projeto.pk,
+                'titulo': projeto.titulo_projeto,
+                'autores': projeto.nome_autores,
+                'turma': projeto.turma.nome_turma,
+                'disciplina': projeto.turma.disciplina,
+            }
+            for projeto in projetos
+        ],
+        pdf=pdf,
+    )
+    messages.success(request, 'Caderno fechado. O PDF final está disponível para download.')
+    return redirect('caderno', revista_id=revista.pk)
+
+
+@login_required
+@transaction.atomic
 def caderno_view(request, revista_id):
     if request.user.tipo_usuario != 3:
         return HttpResponseForbidden()
 
-    revista = get_object_or_404(Revista.objects.select_related('semestre__coordenador'), pk=revista_id)
+    revistas = Revista.objects.select_related('semestre__coordenador')
+    if request.method == 'POST':
+        revistas = revistas.select_for_update(of=('self',))
+    revista = get_object_or_404(revistas, pk=revista_id)
+    fechamento = fechamento_do_caderno(revista)
 
     if request.method == 'POST':
+        if fechamento:
+            messages.error(request, 'O caderno fechado está disponível para consulta e download.')
+            return redirect('caderno', revista_id=revista.pk)
         form = RevistaForm(request.POST, instance=revista)
         if form.is_valid():
             form.save()
@@ -708,12 +901,15 @@ def caderno_view(request, revista_id):
         form = RevistaForm(instance=revista)
 
     # Mesma lista e ordem do PDF; o template agrupa por turma
-    projetos = projetos_do_caderno(revista)
+    projetos = list(projetos_do_caderno(revista))
 
     return render(request, 'coordenador/caderno.html', {
         'revista': revista,
         'form': form,
         'projetos': projetos,
+        'fechamento': fechamento,
+        'caderno_fechado': fechamento is not None,
+        'pode_fechar': fechamento is None and bool(projetos),
     })
 
 
@@ -781,5 +977,12 @@ def ajuda_view(request):
 @login_required
 def privacidade_view(request):
     return render(request, 'privacidade.html', {
+        'url_painel': PAINEL_POR_TIPO.get(request.user.tipo_usuario, 'dashboard_aluno'),
+    })
+
+
+@login_required(login_url='login')
+def avaliacao_view(request):
+    return render(request, 'avaliacao.html', {
         'url_painel': PAINEL_POR_TIPO.get(request.user.tipo_usuario, 'dashboard_aluno'),
     })

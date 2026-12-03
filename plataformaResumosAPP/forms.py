@@ -90,6 +90,21 @@ class CriacaoTurma(forms.ModelForm):
 
         }
 
+class PrazoTurmaForm(forms.ModelForm):
+    class Meta:
+        model = Turma
+        fields = ('prazo_entrega',)
+        widgets = {
+            'prazo_entrega': forms.DateInput(
+                format='%Y-%m-%d',
+                attrs={'type': 'date', 'class': 'form-control'},
+            ),
+        }
+        error_messages = {
+            'prazo_entrega': {'invalid': 'Informe uma data de entrega válida.'},
+        }
+
+
 class ProjetoForm(forms.ModelForm):
     class Meta:
         model = Projeto
@@ -151,6 +166,92 @@ class ProjetoForm(forms.ModelForm):
         dados['ods'] = list(projeto.ods.values_list('pk', flat=True))
         return dados
     
+class ParecerCriteriosForm(forms.Form):
+    CRITERIOS = (
+        ('objetivos', 'Objetivos'),
+        ('metodologia', 'Metodologia'),
+        ('resultados', 'Resultados'),
+        ('ods', 'Relação com os ODS'),
+    )
+    SITUACOES = (
+        ('atende', 'Atende'),
+        ('sugestao', 'Sugestão de melhoria'),
+        ('correcao', 'Correção necessária'),
+    )
+
+    decisao = forms.ChoiceField(
+        choices=(('1', 'Aprovar'), ('2', 'Solicitar ajustes')),
+        error_messages={
+            'required': 'Selecione uma decisão para o resumo.',
+            'invalid_choice': 'Selecione uma decisão válida para o resumo.',
+        },
+    )
+    feedback = forms.CharField(
+        label='Observação geral', required=False,
+        widget=forms.Textarea(attrs={'class': 'form-control analise__feedback', 'rows': 3}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for chave, rotulo in self.CRITERIOS:
+            self.fields[f'{chave}_situacao'] = forms.ChoiceField(
+                label=f'Situação — {rotulo}',
+                choices=(('', 'Selecione'),) + self.SITUACOES,
+                widget=forms.Select(attrs={'class': 'form-select'}),
+                error_messages={
+                    'required': 'Selecione uma situação para este critério.',
+                    'invalid_choice': 'Selecione uma situação válida para este critério.',
+                },
+            )
+            self.fields[f'{chave}_comentario'] = forms.CharField(
+                label=f'Comentário — {rotulo}', required=False,
+                widget=forms.Textarea(attrs={'class': 'form-control analise__feedback', 'rows': 3}),
+            )
+
+    @property
+    def criterios(self):
+        return [
+            {
+                'rotulo': rotulo,
+                'situacao': self[f'{chave}_situacao'],
+                'comentario': self[f'{chave}_comentario'],
+            }
+            for chave, rotulo in self.CRITERIOS
+        ]
+
+    def clean(self):
+        dados = super().clean()
+        rotulos_situacao = dict(self.SITUACOES)
+        parecer = []
+        for chave, rotulo in self.CRITERIOS:
+            situacao = dados.get(f'{chave}_situacao')
+            if situacao is None:
+                continue
+            campo_comentario = f'{chave}_comentario'
+            comentario = dados.get(campo_comentario, '')
+            if situacao in ('sugestao', 'correcao') and not comentario:
+                self.add_error(campo_comentario, 'Descreva o que o aluno pode ajustar neste critério.')
+            parecer.append({
+                'criterio': chave,
+                'rotulo': rotulo,
+                'situacao': situacao,
+                'rotulo_situacao': rotulos_situacao[situacao],
+                'comentario': comentario,
+            })
+
+        if self.errors:
+            return dados
+
+        tem_correcao = any(item['situacao'] == 'correcao' for item in parecer)
+        if dados['decisao'] == '2' and not tem_correcao:
+            self.add_error('decisao', 'Indique pelo menos uma correção necessária para solicitar ajustes.')
+        elif dados['decisao'] == '1' and tem_correcao:
+            self.add_error('decisao', 'Solicite ajustes enquanto houver uma correção necessária.')
+
+        dados['parecer_criterios'] = parecer
+        return dados
+
+
 class BuscaUsuarioForm(forms.Form):
     username = forms.CharField(
         label='Buscar por nome de usuário',

@@ -15,7 +15,7 @@
                 {% if editavel %}
                     Organize as informações essenciais do projeto em blocos claros. Você pode salvar o rascunho e continuar depois.
                 {% else %}
-                    Leia o resumo enviado e acompanhe o parecer do docente ao final da página.
+                    Acompanhe o resultado e o parecer de cada envio no histórico de submissões.
                 {% endif %}
             </p>
         </div>
@@ -223,15 +223,24 @@
                             <button type="submit" form="form-relatorio" name="acao" value="enviar" class="btn btn-dark btn-sm">Enviar para análise</button>
                         {% endif %}
                         <a href="{% url 'pdf_resumo' projeto.id %}" class="btn btn-light border btn-sm">Baixar PDF do Resumo</a>
+                        {% if submissao %}
+                            <a href="#historico-submissoes" class="btn btn-light border btn-sm">Ver histórico de submissões</a>
+                        {% endif %}
                     </div>
 
                     <div class="rs-aviso">
                         {% if editavel %}
                             <p class="rs-aviso__titulo">Edição liberada</p>
                             <p class="mb-0">O rascunho pode ficar incompleto. Para enviar, preencha todos os campos (as referências são opcionais) e de 1 a 3 ODS. Depois de enviado, o resumo fica bloqueado até a decisão do docente.</p>
+                            {% if projeto.status_projeto == 3 %}
+                                <p class="mt-2 mb-0">Confira o parecer no histórico antes de revisar e reenviar o resumo.</p>
+                            {% endif %}
                         {% else %}
                             <p class="rs-aviso__titulo">Somente leitura</p>
                             <p class="mb-0">O resumo preserva a versão enviada para análise e não pode ser alterado neste momento.</p>
+                            {% if projeto.status_projeto == 2 %}
+                                <p class="mt-2 mb-0">O resumo aprovado poderá ser selecionado para o Caderno de Resumos.</p>
+                            {% endif %}
                         {% endif %}
                     </div>
                 </aside>
@@ -239,34 +248,7 @@
         </div>
     </div>
 
-    {# (D) Avaliação do resumo (parecer do docente) #}
-    <section class="rs-card mt-3" aria-labelledby="titulo-avaliacao">
-        <h3 id="titulo-avaliacao" class="rs-card__titulo">Avaliação do resumo</h3>
-        <p class="rs-card__sub mb-3">Orientações registradas pelo docente sobre o seu resumo.</p>
-
-        <p class="rs-campo__rotulo">Feedback / Parecer</p>
-        {% if submissao and submissao.resultado_submissao != 0 %}
-            <p class="rs-campo__ajuda">Resultado: <strong>{{ submissao.get_resultado_submissao_display }}</strong></p>
-            <div class="rs-avaliacao__caixa">{{ submissao.feedback|default:"Nenhum feedback informado."|linebreaksbr }}</div>
-        {% else %}
-            <p class="rs-campo__ajuda">O parecer será apresentado aqui junto com o resultado da avaliação.</p>
-            <div class="rs-avaliacao__caixa rs-avaliacao__caixa--vazia">
-                {% if projeto.status_projeto == 1 %}Aguardando o parecer do docente…{% else %}O resumo ainda não foi enviado para análise.{% endif %}
-            </div>
-        {% endif %}
-
-        <p class="rs-avaliacao__rodape">
-            {% if projeto.status_projeto == 1 %}
-                A submissão permanece em análise até a decisão do docente.
-            {% elif projeto.status_projeto == 3 %}
-                Revise o resumo conforme o parecer e envie novamente.
-            {% elif projeto.status_projeto == 2 %}
-                Resumo aprovado. Ele poderá ser selecionado para a revista do semestre.
-            {% else %}
-                Depois de enviado, o resumo segue para a análise do docente responsável.
-            {% endif %}
-        </p>
-    </section>
+    {% include '_historico_submissoes.html' with submissoes=submissoes only %}
 
     <script>
     // Barra de progresso + limite de 3 ODS. Roda nos dois modos:

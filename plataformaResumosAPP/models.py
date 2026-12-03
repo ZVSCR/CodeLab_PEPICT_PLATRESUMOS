@@ -110,6 +110,10 @@ class Turma(models.Model):
     curso = models.CharField(
         max_length=255
     )
+    prazo_entrega = models.DateField('Prazo de entrega', blank=True, null=True)
+
+    def prazo_vencido(self, data_referencia):
+        return self.prazo_entrega is not None and self.prazo_entrega < data_referencia
 
     def __str__(self):
         return f'{self.nome_turma} - {self.disciplina} ({self.semestre})'
@@ -225,6 +229,13 @@ class Submissao(models.Model):
         auto_now_add=True
     )
 
+    conteudo_enviado = models.JSONField(null=True, blank=True, editable=False)
+    data_avaliacao = models.DateTimeField(null=True, blank=True, editable=False)
+    parecer_criterios = models.JSONField(null=True, blank=True, editable=False)
+
+    class Meta:
+        ordering = ('-data_submissao', '-pk')
+
     def __str__(self):
         return f'Submissão #{self.id}'
 
@@ -271,6 +282,18 @@ class Revista(models.Model):
 
     def __str__(self):
         return f'{self.titulo} - {self.semestre}'
+
+
+class FechamentoRevista(models.Model):
+    revista = models.OneToOneField(Revista, on_delete=models.PROTECT, related_name='fechamento')
+    fechado_em = models.DateTimeField(auto_now_add=True)
+    fechado_por = models.ForeignKey(
+        Usuario, on_delete=models.SET_NULL, null=True, related_name='cadernos_fechados',
+    )
+    nome_responsavel = models.TextField()
+    titulo = models.CharField(max_length=255)
+    resumos = models.JSONField(editable=False)
+    pdf = models.BinaryField(editable=False)
 
 
 class ProjetoRevista(models.Model):

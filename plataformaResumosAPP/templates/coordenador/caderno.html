@@ -10,10 +10,14 @@
     <div class="rs-cabecalho">
         <div>
             <p class="painel-coord__sobretitulo">Caderno de Resumos · {{ revista.semestre.ano }}.{{ revista.semestre.semestre }}</p>
-            <h2 class="painel-coord__titulo">{{ revista.titulo }}</h2>
-            <p class="painel-coord__sub rs-cabecalho__sub">
-                Edite a introdução e as informações da publicação. O PDF do caderno usa sempre a última versão salva.
-            </p>
+            <h2 class="painel-coord__titulo">{% if caderno_fechado %}{{ fechamento.titulo }}{% else %}{{ revista.titulo }}{% endif %}</h2>
+            {% if caderno_fechado %}
+                <p class="painel-coord__sub rs-cabecalho__sub">Edição fechada para consulta. O conteúdo e o PDF final foram arquivados.</p>
+            {% else %}
+                <p class="painel-coord__sub rs-cabecalho__sub">
+                    Edite a introdução e as informações da publicação. O PDF do caderno usa sempre a última versão salva.
+                </p>
+            {% endif %}
         </div>
     </div>
 
@@ -25,6 +29,31 @@
 
         {# (B) Coluna principal: conteúdo editável do caderno #}
         <div class="col-lg-8">
+            {% if caderno_fechado %}
+                <section class="rs-card" aria-labelledby="titulo-edicao-fechada">
+                    <div class="rs-card__topo">
+                        <span class="rs-card__numero" aria-hidden="true">4</span>
+                        <div>
+                            <h3 id="titulo-edicao-fechada" class="rs-card__titulo">Edição fechada</h3>
+                            <p class="rs-card__sub">Fechada em {{ fechamento.fechado_em|date:"d/m/Y H:i" }} por {{ fechamento.nome_responsavel }}.</p>
+                        </div>
+                    </div>
+
+                    <h4 class="rs-acoes__rotulo">Resumos arquivados</h4>
+                    {% for resumo in fechamento.resumos %}
+                        <article class="coord-card resumo-card">
+                            <div class="resumo-card__corpo">
+                                <h5 class="rs-card__titulo mb-2">{{ resumo.titulo }}</h5>
+                                <p class="resumo-card__linha">Autores: {{ resumo.autores }}</p>
+                                <p class="resumo-card__linha">Turma/Disciplina: {{ resumo.turma }} · {{ resumo.disciplina }}</p>
+                                <span class="caderno-nome__sub">Projeto #{{ resumo.projeto_id }}</span>
+                            </div>
+                        </article>
+                    {% empty %}
+                        <p class="rs-campo__texto mb-0">Nenhum resumo foi arquivado nesta edição.</p>
+                    {% endfor %}
+                </section>
+            {% else %}
             <form method="POST" id="form-caderno">
                 {% csrf_token %}
 
@@ -101,6 +130,7 @@
                     <p class="rs-campo__texto mb-0">Nenhum resumo incluído ainda.</p>
                 {% endfor %}
             </section>
+            {% endif %}
         </div>
 
         {# (C) Coluna lateral: ações #}
@@ -113,21 +143,39 @@
                     </div>
                     <div class="rs-acoes__item">
                         <span class="rs-acoes__rotulo">Resumos incluídos</span>
-                        <span class="rs-acoes__valor">{{ projetos|length }}</span>
+                        <span class="rs-acoes__valor">{% if caderno_fechado %}{{ fechamento.resumos|length }}{% else %}{{ projetos|length }}{% endif %}</span>
                     </div>
 
                     <div class="d-grid gap-2">
-                        {# form="form-caderno" liga este botão ao formulário da coluna principal #}
-                        <button type="submit" form="form-caderno" class="btn btn-dark btn-sm">Salvar alterações</button>
-                        {% if projetos %}
-                            <a href="{% url 'pdf_revista' revista.id %}" class="btn btn-light border btn-sm">Baixar PDF do Caderno</a>
+                        {% if caderno_fechado %}
+                            <a href="{% url 'pdf_revista' revista.pk %}" class="btn btn-dark btn-sm">Baixar PDF final</a>
+                        {% else %}
+                            {# form="form-caderno" liga este botão ao formulário da coluna principal #}
+                            <button type="submit" form="form-caderno" class="btn btn-dark btn-sm">Salvar alterações</button>
+                            {% if pode_fechar %}
+                                <form method="post" action="{% url 'fechar_revista' revista.pk %}"
+                                      onsubmit="return confirm('Fechar este caderno? A ação é definitiva e usa o conteúdo já salvo.');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-warning btn-sm w-100">Fechar caderno</button>
+                                </form>
+                            {% endif %}
+                            {% if projetos %}
+                                <a href="{% url 'pdf_revista' revista.pk %}" class="btn btn-light border btn-sm">Baixar PDF do Caderno</a>
+                            {% endif %}
                         {% endif %}
                     </div>
 
-                    <div class="rs-aviso">
-                        <p class="rs-aviso__titulo">Antes de baixar</p>
-                        <p class="mb-0">Salve as alterações: o PDF é gerado a partir do que está salvo{% if not projetos %}, e só fica disponível com pelo menos um resumo incluído{% endif %}.</p>
-                    </div>
+                    {% if caderno_fechado %}
+                        <div class="rs-aviso">
+                            <p class="rs-aviso__titulo">Edição arquivada</p>
+                            <p class="mb-0">Este PDF é o arquivo final gerado no fechamento do caderno.</p>
+                        </div>
+                    {% else %}
+                        <div class="rs-aviso">
+                            <p class="rs-aviso__titulo">Antes de baixar</p>
+                            <p class="mb-0">Salve as alterações: o PDF é gerado a partir do que está salvo{% if not projetos %}, e só fica disponível com pelo menos um resumo incluído{% endif %}.</p>
+                        </div>
+                    {% endif %}
                 </aside>
             </div>
         </div>
