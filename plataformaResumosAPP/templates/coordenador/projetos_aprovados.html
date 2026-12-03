@@ -10,7 +10,13 @@
     <div class="painel-coord__cabecalho">
         <p class="painel-coord__sobretitulo">Painel de Resumos Aprovados da Turma</p>
         <h2 class="painel-coord__titulo">Banco de Resumos Aprovados</h2>
-        <p class="painel-coord__sub">As submissões desta turma estão homologadas e aptas para compor o Caderno de Resumos. Consulte os trabalhos e confira a seleção para a {{ revista.titulo }}.</p>
+        <p class="painel-coord__sub">
+            {% if caderno_fechado %}
+                A edição {{ revista.titulo }} está fechada. Consulte quais resumos foram arquivados.
+            {% else %}
+                As submissões desta turma estão homologadas e aptas para compor o Caderno de Resumos. Consulte os trabalhos e confira a seleção para a {{ revista.titulo }}.
+            {% endif %}
+        </p>
     </div>
 
     {# (B) Card com os dados da turma #}
@@ -66,28 +72,45 @@
                     </p>
                 </div>
 
-                {# Interruptor: cada mudança envia o formulário e salva na hora #}
-                <form method="post" class="resumo-card__rodape">
-                    {% csrf_token %}
-                    <input type="hidden" name="projeto_id" value="{{ projeto.id }}">
-
-                    <div class="form-check form-switch m-0 d-flex align-items-center gap-3 ps-0">
-                        <input class="form-check-input resumo-card__switch m-0" type="checkbox" role="switch"
-                               name="incluir" value="1" id="incluir-{{ projeto.id }}"
-                               {% if projeto.na_revista %}checked{% endif %}
-                               onchange="this.form.submit()">
-                        <label class="form-check-label" for="incluir-{{ projeto.id }}">
-                            <span class="resumo-card__switch-titulo">Incluído no Caderno de Resumos</span>
-                            <span class="resumo-card__switch-sub">{{ revista.titulo }} · {% if projeto.na_revista %}Selecionado{% else %}Não selecionado{% endif %}</span>
-                        </label>
+                {% if caderno_fechado %}
+                    <div class="resumo-card__rodape">
+                        {% if projeto.na_revista %}
+                            <span class="status-badge status-badge--aprovado">
+                                <span class="status-badge__dot" aria-hidden="true"></span>Incluído na edição fechada
+                            </span>
+                        {% else %}
+                            <span class="status-badge status-badge--nao-iniciado">
+                                <span class="status-badge__dot" aria-hidden="true"></span>Não entrou na edição
+                            </span>
+                        {% endif %}
+                        {% if projeto.data_envio %}
+                            <span class="semestre-card__resumo">Enviado em {{ projeto.data_envio|date:"d/m/Y" }}</span>
+                        {% endif %}
                     </div>
+                {% else %}
+                    {# Interruptor: cada mudança envia o formulário e salva na hora #}
+                    <form method="post" class="resumo-card__rodape">
+                        {% csrf_token %}
+                        <input type="hidden" name="projeto_id" value="{{ projeto.id }}">
 
-                    <noscript><button type="submit" class="btn btn-sm btn-dark">Salvar</button></noscript>
+                        <div class="form-check form-switch m-0 d-flex align-items-center gap-3 ps-0">
+                            <input class="form-check-input resumo-card__switch m-0" type="checkbox" role="switch"
+                                   name="incluir" value="1" id="incluir-{{ projeto.id }}"
+                                   {% if projeto.na_revista %}checked{% endif %}
+                                   onchange="this.form.submit()">
+                            <label class="form-check-label" for="incluir-{{ projeto.id }}">
+                                <span class="resumo-card__switch-titulo">Incluído no Caderno de Resumos</span>
+                                <span class="resumo-card__switch-sub">{{ revista.titulo }} · {% if projeto.na_revista %}Selecionado{% else %}Não selecionado{% endif %}</span>
+                            </label>
+                        </div>
 
-                    {% if projeto.data_envio %}
-                        <span class="semestre-card__resumo">Enviado em {{ projeto.data_envio|date:"d/m/Y" }}</span>
-                    {% endif %}
-                </form>
+                        <noscript><button type="submit" class="btn btn-sm btn-dark">Salvar</button></noscript>
+
+                        {% if projeto.data_envio %}
+                            <span class="semestre-card__resumo">Enviado em {{ projeto.data_envio|date:"d/m/Y" }}</span>
+                        {% endif %}
+                    </form>
+                {% endif %}
             </article>
         {% empty %}
             <div class="coord-card p-4 text-center text-secondary">Esta turma ainda não tem resumos aprovados.</div>
